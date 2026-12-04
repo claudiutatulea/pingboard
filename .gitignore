@@ -1,0 +1,34 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# --- Secrets / local config ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# --- Terraform (Phase 3+) ---
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+*.tfvars.json
+
+# --- Editors / OS ---
+.vscode/settings.json
+.idea/
+.DS_Store
+
+# --- Claude Code (personal settings only; shared .claude/ files stay tracked) ---
+.claude/settings.local.json
