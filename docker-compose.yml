@@ -31,12 +31,48 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL}
     ports:
-      - "127.0.0.1:8000:8000"
+      - "8000:8000"
     depends_on:
       postgres:
         # Wait for the healthcheck above to pass, not just for the container to start.
         condition: service_healthy
     # The api's own healthcheck comes from the HEALTHCHECK in api/Dockerfile.
+
+  queue:
+    # ElasticMQ: speaks the SQS API, so boto3 can't tell it from real SQS.
+    # Pinned version (not :latest) so the setup doesn't change under us.
+    image: softwaremill/elasticmq-native:1.7.1
+    volumes:
+      # Mount our config file over the image's default one (:ro = read-only).
+      - ./queue/elasticmq.conf:/opt/elasticmq.conf:ro
+    ports:
+      # Published so you can inspect the queue from the VM with the aws CLI.
+      - "127.0.0.1:9324:9324"
+    healthcheck:
+      # ListQueues answers once ElasticMQ is up. The image has wget but no curl.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9324/?Action=ListQueues"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  checker:
+    build: ./jobs
+    # (No `command:` needed: the image's default CMD runs the checker.)
+    environment:
+      API_URL: ${API_URL}
+      SQS_QUEUE_URL: ${SQS_QUEUE_URL}
+      AWS_ENDPOINT_URL_SQS: ${AWS_ENDPOINT_URL_SQS}
+      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+      CHECK_INTERVAL_SECONDS: ${CHECK_INTERVAL_SECONDS}
+      CHECK_TIMEOUT_SECONDS: ${CHECK_TIMEOUT_SECONDS}
+      # Note: no DATABASE_URL. The checker never talks to Postgres.
+    depends_on:
+      api:
+        condition: service_healthy
+      queue:
+        condition: service_healthy
 
 volumes:
   pgdata:

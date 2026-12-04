@@ -11,11 +11,7 @@ from the environment by itself.
 """
 
 import json
-import logging
 import os
-import signal
-import sys
-import threading
 import time
 from datetime import datetime, timezone
 
@@ -23,26 +19,9 @@ import boto3
 import httpx2
 
 from app.check import check_url
+from app.common import install_stop_handlers, setup_logging, stop
 
-# Logs go to stdout (Python's default would be stderr). Docker collects stdout,
-# and later Kubernetes / CloudWatch pick it up from there: no log files.
-logging.basicConfig(
-    stream=sys.stdout,
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s [checker] %(message)s",
-)
-log = logging.getLogger(__name__)
-# httpx2 logs every request at INFO; we already log one line per check ourselves.
-logging.getLogger("httpx2").setLevel(logging.WARNING)
-logging.getLogger("httpx").setLevel(logging.WARNING)
-
-# Set when Docker/Kubernetes asks us to stop (SIGTERM) or on Ctrl+C (SIGINT).
-stop = threading.Event()
-
-
-def _handle_stop_signal(signum, _frame):
-    log.info("Received %s, finishing current round and exiting", signal.Signals(signum).name)
-    stop.set()
+log = setup_logging("checker")
 
 
 def fetch_monitors(api_url: str) -> list[dict]:
@@ -87,8 +66,7 @@ def main() -> None:
     interval = float(os.environ["CHECK_INTERVAL_SECONDS"])
     timeout = float(os.environ["CHECK_TIMEOUT_SECONDS"])
 
-    signal.signal(signal.SIGTERM, _handle_stop_signal)
-    signal.signal(signal.SIGINT, _handle_stop_signal)
+    install_stop_handlers(log)
 
     sqs = boto3.client("sqs")
     log.info("Starting: every %ss, api=%s, queue=%s", interval, api_url, queue_url)

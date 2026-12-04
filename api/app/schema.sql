@@ -18,4 +18,9 @@ CREATE TABLE IF NOT EXISTS checks (
 );
 
 -- Every query on checks is "for one monitor, newest first": this index serves exactly that.
-CREATE INDEX IF NOT EXISTS checks_monitor_time_idx ON checks (monitor_id, checked_at DESC);
+-- UNIQUE also makes the worker idempotent: SQS may deliver the same result twice,
+-- and the second INSERT is ignored (ON CONFLICT DO NOTHING).
+-- (Step 6 replaced the older non-unique index: our first schema *change*. From
+-- here on, changes like this are a job for a migration tool such as Alembic.)
+DROP INDEX IF EXISTS checks_monitor_time_idx;
+CREATE UNIQUE INDEX IF NOT EXISTS checks_monitor_time_uq ON checks (monitor_id, checked_at DESC);

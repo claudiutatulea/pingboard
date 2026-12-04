@@ -69,3 +69,23 @@ What was built in each phase, and why.
   `.env`. The api container then looked for Postgres at its own `localhost` and
   exited. Fix: `unset DATABASE_URL`; pass test vars inline (`VAR=... pytest`)
   instead of exporting. Check what Compose will really use with `docker compose config`.
+
+### Step 5 — Checker + queue (2026-12-04)
+- `queue` service: ElasticMQ (`softwaremill/elasticmq-native:1.7.1`, pinned),
+  speaks the SQS API. `queue/elasticmq.conf` creates the `check-results` queue at
+  startup (visibility timeout 30s) and enforces real SQS limits.
+- `jobs/` image (multi-stage, slim, non-root, same pattern as the API). Default
+  CMD runs the checker; the worker will reuse the image with another `command:`.
+- `check_url(url, timeout)` in `jobs/app/check.py`: pure function, no queue/loop
+  code, so it can become a Lambda in Phase 5. "Up" = HTTP 2xx/3xx within the
+  timeout (redirects followed). 5 unit tests fake HTTP with `httpx2.MockTransport`.
+- `checker.py` loop: fetch monitors **from the API** (not from Postgres, so the
+  checker never gets DB credentials: least privilege; Lambdas in other regions
+  will only need HTTPS access), check each URL, send one JSON message per
+  result to SQS with boto3, then sleep the rest of the interval.
+- If the API is down, the checker logs an error and retries next round instead of crashing.
+- Handles SIGTERM: a process running as PID 1 in a container ignores SIGTERM
+  unless it installs a handler, so without it `docker stop` would wait 10s and SIGKILL.
+- Logs explicitly to stdout (Python's logging defaults to stderr).
+- Note: ElasticMQ keeps messages in memory; restarting `queue` loses unread
+  messages. Fine for a local stand-in; real SQS stores them durably.
