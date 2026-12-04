@@ -35,3 +35,15 @@ What was built in each phase, and why.
   `requirements-dev.txt` (tests; local + CI only). **Why:** smaller, safer image.
 - Versions are pinned (`==`) so builds are reproducible: the same code gives the
   same image today and in three months.
+
+### Step 3 — API Docker image (2026-12-04)
+- `api/Dockerfile`, multi-stage: `builder` installs packages into `/opt/venv`,
+  `runtime` copies only that venv + `app/`. Build leftovers never reach the final image.
+- `python:3.14-slim` base (~180 MB vs ~1 GB for the full image); final image ~255 MB.
+- Runs as `appuser` (UID 10001), not root: limits damage if the app is compromised.
+- Layer order: requirements → `pip install` → code, so code edits rebuild in seconds.
+- `.dockerignore` keeps tests, caches and `.env` out of the build context and image.
+- `HEALTHCHECK` calls `/health` with Python's urllib (slim has no curl).
+  Note: Kubernetes ignores this and uses its own probes (Phase 4).
+- `CMD` in exec form so uvicorn is PID 1 and shuts down cleanly on `docker stop`.
+- Installed `docker-buildx` so builds use BuildKit instead of the deprecated legacy builder.

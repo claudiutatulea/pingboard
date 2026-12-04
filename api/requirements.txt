@@ -1,3 +1,4 @@
 # Runtime dependencies: installed in the Docker image.
 fastapi==0.165.1
 uvicorn[standard]==0.55.0
+
