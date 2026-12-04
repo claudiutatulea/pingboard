@@ -1,0 +1,21 @@
+-- Applied by the API at startup. IF NOT EXISTS makes it safe to run every time.
+
+CREATE TABLE IF NOT EXISTS monitors (
+    id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name        TEXT        NOT NULL,
+    url         TEXT        NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS checks (
+    id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    -- ON DELETE CASCADE: deleting a monitor deletes its checks too.
+    monitor_id   BIGINT      NOT NULL REFERENCES monitors(id) ON DELETE CASCADE,
+    checked_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    status_code  INTEGER,            -- NULL when the request failed (timeout, DNS...)
+    response_ms  INTEGER,
+    is_up        BOOLEAN     NOT NULL
+);
+
+-- Every query on checks is "for one monitor, newest first": this index serves exactly that.
+CREATE INDEX IF NOT EXISTS checks_monitor_time_idx ON checks (monitor_id, checked_at DESC);

@@ -1,11 +1,25 @@
 """Pingboard API: the HTTP endpoints. """
 
+import os
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, HTTPException, Query, status
 
 from app import store
 from app.models import Check, Monitor, MonitorCreate, MonitorStatus
 
-app = FastAPI(title="Pingboard API")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Runs once at startup (before `yield`) and once at shutdown (after it)."""
+    # os.environ[...] (not .get) on purpose: if DATABASE_URL is missing the app
+    # crashes at startup with a clear KeyError instead of failing later.
+    store.init(os.environ["DATABASE_URL"])
+    yield
+    store.close()
+
+
+app = FastAPI(title="Pingboard API", lifespan=lifespan)
 
 
 @app.get("/health")
@@ -49,18 +63,4 @@ def list_checks(monitor_id: int, limit: int = Query(default=50, ge=1, le=500)) -
 @app.get("/status")
 def public_status() -> list[MonitorStatus]:
     """Public summary: every monitor with its latest result."""
-    result = []
-    for m in store.list_monitors():
-        latest = store.list_checks(m.id, limit=1)
-        last = latest[0] if latest else None
-        result.append(
-            MonitorStatus(
-                id=m.id,
-                name=m.name,
-                url=m.url,
-                is_up=last.is_up if last else None,
-                last_checked_at=last.checked_at if last else None,
-                response_ms=last.response_ms if last else None,
-            )
-        )
-    return result
+    return store.status_summary()

@@ -1,0 +1,42 @@
+# Pingboard — local environment (Phase 1).
+#   cp .env.example .env     # once
+#   docker compose up --build
+#
+# ${VAR} values are filled in by Compose from the .env file next to this file.
+# Each service gets only the variables it needs (least privilege).
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      # Named volume: managed by Docker, survives `docker compose down`.
+      # (Postgres 18+ images expect the mount at /var/lib/postgresql.)
+      - pgdata:/var/lib/postgresql
+    ports:
+      # Only reachable from this VM (for psql and the tests), not from your LAN.
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      # pg_isready ships with Postgres: exits 0 once the server accepts connections.
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: ./api
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      postgres:
+        # Wait for the healthcheck above to pass, not just for the container to start.
+        condition: service_healthy
+    # The api's own healthcheck comes from the HEALTHCHECK in api/Dockerfile.
+
+volumes:
+  pgdata:

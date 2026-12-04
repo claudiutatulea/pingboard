@@ -1,4 +1,6 @@
 # Runtime dependencies: installed in the Docker image.
 fastapi==0.165.1
 uvicorn[standard]==0.55.0
-
+# Postgres driver; [binary] ships a precompiled libpq, so no compiler is needed.
+psycopg[binary]==3.3.9
+psycopg-pool==3.3.3

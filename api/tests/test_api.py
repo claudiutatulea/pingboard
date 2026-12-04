@@ -1,32 +1,20 @@
-import pytest
-from fastapi.testclient import TestClient
+"""API tests. The `client` fixture comes from conftest.py (pytest finds it by name)."""
 
 from app import store
-from app.main import app
-
-client = TestClient(app)
 
 
-@pytest.fixture(autouse=True)
-def clean_store():
-    """Runs around every test so tests don't see each other's data."""
-    store.reset()
-    yield
-    store.reset()
-
-
-def create(name="Example", url="https://example.com"):
+def create(client, name="Example", url="https://example.com"):
     return client.post("/monitors", json={"name": name, "url": url})
 
 
-def test_health():
+def test_health(client):
     r = client.get("/health")
     assert r.status_code == 200
     assert r.json() == {"status": "ok"}
 
 
-def test_create_and_list_monitors():
-    r = create()
+def test_create_and_list_monitors(client):
+    r = create(client)
     assert r.status_code == 201
     body = r.json()
     assert body["id"] == 1
@@ -37,24 +25,24 @@ def test_create_and_list_monitors():
     assert [m["name"] for m in r.json()] == ["Example"]
 
 
-def test_invalid_url_is_rejected():
-    r = create(url="not-a-url")
+def test_invalid_url_is_rejected(client):
+    r = create(client, url="not-a-url")
     assert r.status_code == 422  # Pydantic validation error
 
 
-def test_get_missing_monitor_returns_404():
+def test_get_missing_monitor_returns_404(client):
     assert client.get("/monitors/999").status_code == 404
 
 
-def test_delete_monitor():
-    create()
+def test_delete_monitor(client):
+    create(client)
     assert client.delete("/monitors/1").status_code == 204
     assert client.get("/monitors/1").status_code == 404
     assert client.delete("/monitors/1").status_code == 404
 
 
-def test_checks_history_newest_first():
-    create()
+def test_checks_history_newest_first(client):
+    create(client)
     store.add_check(1, status_code=200, response_ms=120, is_up=True)
     store.add_check(1, status_code=500, response_ms=80, is_up=False)
 
@@ -63,9 +51,9 @@ def test_checks_history_newest_first():
     assert [c["is_up"] for c in r.json()] == [False, True]
 
 
-def test_status_shows_latest_result():
-    create(name="Checked")
-    create(name="Never checked", url="https://example.org")
+def test_status_shows_latest_result(client):
+    create(client, name="Checked")
+    create(client, name="Never checked", url="https://example.org")
     store.add_check(1, status_code=200, response_ms=95, is_up=True)
 
     r = client.get("/status")

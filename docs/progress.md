@@ -47,3 +47,25 @@ What was built in each phase, and why.
   Note: Kubernetes ignores this and uses its own probes (Phase 4).
 - `CMD` in exec form so uvicorn is PID 1 and shuts down cleanly on `docker stop`.
 - Installed `docker-buildx` so builds use BuildKit instead of the deprecated legacy builder.
+
+### Step 4 — Postgres + first docker-compose.yml (2026-12-04)
+- `docker-compose.yml` runs `postgres` (18-alpine) and `api`.
+- Postgres data lives in the named volume `pgdata`: survives `docker compose down`
+  (only `down -v` deletes it). The containers themselves hold no state.
+- `postgres` healthcheck (`pg_isready`) + `depends_on: condition: service_healthy`:
+  the API starts only once the DB accepts connections.
+- Each service gets only the env vars it needs (explicit `environment:`, not a
+  shared `env_file`): least privilege, same idea as IAM later.
+- Ports bound to `127.0.0.1`: reachable from the VM only, not the LAN.
+- `store.py` now uses psycopg 3 + a connection pool, with plain SQL (no ORM).
+  Values always go through `%s` placeholders, never f-strings (SQL injection).
+- Schema in `api/app/schema.sql`, applied at startup with `CREATE ... IF NOT EXISTS`
+  (safe to repeat). **Later:** switch to a migration tool (Alembic) when we
+  first need to *change* an existing table.
+- Tests run against real Postgres in a separate `pingboard_test` database,
+  created automatically by `tests/conftest.py`, so they never wipe real data.
+- **Gotcha hit:** an `export DATABASE_URL=...localhost...` left in the shell (for
+  the tests) overrode `.env`, because Compose gives shell variables priority over
+  `.env`. The api container then looked for Postgres at its own `localhost` and
+  exited. Fix: `unset DATABASE_URL`; pass test vars inline (`VAR=... pytest`)
+  instead of exporting. Check what Compose will really use with `docker compose config`.
