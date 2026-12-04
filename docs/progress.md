@@ -23,3 +23,15 @@ What was built in each phase, and why.
   locally, on Kubernetes and on AWS just by changing env vars.
 - Queue endpoint uses boto3's standard `AWS_ENDPOINT_URL_SQS` variable: set it
   to ElasticMQ locally, leave it unset on AWS. No code change between the two.
+
+### Step 2 — API without a database (2026-12-04)
+- FastAPI app in `api/app/`: `/health`, monitors CRUD, `/monitors/{id}/checks`
+  (history, newest first) and `/status` (public summary, latest result per monitor).
+- Pydantic models validate input (bad URLs get a 422 automatically).
+- Storage is an in-memory dict in `store.py`, isolated behind plain functions,
+  so step 4 swaps only that file for Postgres.
+- 7 pytest tests using FastAPI's `TestClient` (no server needed).
+- Two requirements files: `requirements.txt` (goes in the image) and
+  `requirements-dev.txt` (tests; local + CI only). **Why:** smaller, safer image.
+- Versions are pinned (`==`) so builds are reproducible: the same code gives the
+  same image today and in three months.
