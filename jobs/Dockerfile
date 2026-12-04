@@ -1,0 +1,28 @@
+# syntax=docker/dockerfile:1
+# Pingboard jobs image: ONE image, two programs.
+#   checker:  python -m app.checker   (default CMD below)
+#   worker:   python -m app.worker    (step 6; Compose overrides `command:`)
+# Build from the jobs/ folder:  docker build -t pingboard-jobs ./jobs
+
+# ---------- Stage 1: builder ----------
+FROM python:3.14-slim AS builder
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# ---------- Stage 2: runtime ----------
+FROM python:3.14-slim AS runtime
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PATH="/opt/venv/bin:$PATH"
+RUN useradd --create-home --uid 10001 appuser
+WORKDIR /app
+COPY --from=builder /opt/venv /opt/venv
+COPY app/ ./app/
+USER appuser
+
+# No EXPOSE: nothing connects TO the checker/worker; they only make outgoing calls.
+# No HEALTHCHECK: there's no HTTP server to ask. If the process dies, the
+# container stops, and Compose/Kubernetes see that directly.
+CMD ["python", "-m", "app.checker"]

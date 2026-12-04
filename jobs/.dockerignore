@@ -1,0 +1,13 @@
+# Keep the build context small and keep junk/secrets out of the image.
+# Rule of thumb: only what the Dockerfile COPYs should get through.
+tests/
+requirements-dev.txt
+pytest.ini
+**/__pycache__/
+**/*.pyc
+.pytest_cache/
+.venv/
+.env
+.env.*
+Dockerfile
+.dockerignore
