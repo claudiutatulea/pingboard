@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pingboard</title>
+  <style>
+    :root { --up: #1a7f37; --down: #cf222e; --unknown: #8c959f; --border: #d0d7de; }
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, sans-serif; margin: 0; background: #f6f8fa; color: #1f2328; }
+    main { max-width: 900px; margin: 2rem auto; padding: 0 1rem; }
+    h1 { margin: 0 0 .25rem; }
+    .sub { color: #59636e; margin: 0 0 1.5rem; }
+    form, table { background: #fff; border: 1px solid var(--border); border-radius: 8px; }
+    form { display: flex; gap: .5rem; padding: 1rem; margin-bottom: 1rem; flex-wrap: wrap; }
+    input { padding: .5rem; border: 1px solid var(--border); border-radius: 6px; font: inherit; }
+    input[name=name] { flex: 1 1 10rem; }
+    input[name=url] { flex: 2 1 16rem; }
+    button { padding: .5rem 1rem; border: 0; border-radius: 6px; background: #1f2328; color: #fff; font: inherit; cursor: pointer; }
+    button.delete { background: none; color: var(--down); padding: .25rem .5rem; }
+    table { width: 100%; border-collapse: separate; border-spacing: 0; overflow: hidden; }
+    th, td { text-align: left; padding: .6rem .8rem; border-bottom: 1px solid var(--border); }
+    tr:last-child td { border-bottom: 0; }
+    th { background: #f6f8fa; font-weight: 600; font-size: .85rem; color: #59636e; }
+    td.url { color: #59636e; word-break: break-all; }
+    .pill { display: inline-block; min-width: 4.5rem; text-align: center; padding: .15rem .6rem;
+            border-radius: 999px; color: #fff; font-size: .8rem; font-weight: 600; }
+    .pill.up { background: var(--up); } .pill.down { background: var(--down); } .pill.unknown { background: var(--unknown); }
+    #error { color: var(--down); min-height: 1.5rem; }
+    .empty { text-align: center; color: #59636e; padding: 2rem; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Pingboard</h1>
+  <p class="sub">Uptime of your sites. Refreshes every 10 seconds.</p>
+
+  <form id="add">
+    <input name="name" placeholder="Name, e.g. Target" required maxlength="100">
+    <input name="url" type="url" placeholder="URL, e.g. http://target:8080/" required>
+    <button type="submit">Add URL</button>
+  </form>
+  <div id="error"></div>
+
+  <table>
+    <thead><tr><th>Status</th><th>Name</th><th>URL</th><th>Response</th><th>Last check</th><th></th></tr></thead>
+    <tbody id="rows"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody>
+  </table>
+</main>
+
+<script>
+  // All API calls use relative URLs (/api/...): nginx forwards them to the API.
+  const API = "/api";
+  const rows = document.getElementById("rows");
+  const errorBox = document.getElementById("error");
+
+  function ago(iso) {
+    if (!iso) return "never";
+    const s = Math.round((Date.now() - new Date(iso)) / 1000);
+    if (s < 60) return `${s}s ago`;
+    if (s < 3600) return `${Math.round(s / 60)} min ago`;
+    return new Date(iso).toLocaleString();
+  }
+
+  // Build a table cell with textContent (never innerHTML), so a monitor named
+  // "<script>..." is shown as text instead of being run (XSS protection).
+  function cell(text, className) {
+    const td = document.createElement("td");
+    td.textContent = text;
+    if (className) td.className = className;
+    return td;
+  }
+
+  function render(monitors) {
+    rows.replaceChildren();
+    if (monitors.length === 0) {
+      const tr = document.createElement("tr");
+      const td = cell("No monitors yet. Add one above.", "empty");
+      td.colSpan = 6;
+      tr.append(td);
+      rows.append(tr);
+      return;
+    }
+    for (const m of monitors) {
+      const state = m.is_up === null ? "unknown" : m.is_up ? "up" : "down";
+      const tr = document.createElement("tr");
+
+      const statusTd = document.createElement("td");
+      const pill = document.createElement("span");
+      pill.className = `pill ${state}`;
+      pill.textContent = state === "unknown" ? "pending" : state.toUpperCase();
+      statusTd.append(pill);
+
+      const actionTd = document.createElement("td");
+      const del = document.createElement("button");
+      del.className = "delete";
+      del.textContent = "Delete";
+      del.onclick = () => removeMonitor(m.id, m.name);
+      actionTd.append(del);
+
+      tr.append(
+        statusTd,
+        cell(m.name),
+        cell(m.url, "url"),
+        cell(m.response_ms === null ? "–" : `${m.response_ms} ms`),
+        cell(ago(m.last_checked_at)),
+        actionTd,
+      );
+      rows.append(tr);
+    }
+  }
+
+  async function refresh() {
+    try {
+      const r = await fetch(`${API}/status`);
+      if (!r.ok) throw new Error(`API answered ${r.status}`);
+      render(await r.json());
+      errorBox.textContent = "";
+    } catch (e) {
+      errorBox.textContent = `Can't reach the API: ${e.message}`;
+    }
+  }
+
+  async function removeMonitor(id, name) {
+    if (!confirm(`Delete "${name}" and its history?`)) return;
+    await fetch(`${API}/monitors/${id}`, { method: "DELETE" });
+    refresh();
+  }
+
+  document.getElementById("add").addEventListener("submit", async (event) => {
+    event.preventDefault();  // stay on the page instead of a classic form submit
+    const form = event.target;
+    // form.elements["name"], not form.name: a <form> has its own .name property.
+    const body = { name: form.elements["name"].value.trim(), url: form.elements["url"].value.trim() };
+    const r = await fetch(`${API}/monitors`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (r.ok) {
+      form.reset();
+      errorBox.textContent = "";
+      refresh();
+    } else {
+      const detail = (await r.json()).detail;
+      errorBox.textContent = `Not added: ${JSON.stringify(detail)}`;
+    }
+  });
+
+  refresh();
+  setInterval(refresh, 10000);
+</script>
+</body>
+</html>

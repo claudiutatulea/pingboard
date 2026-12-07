@@ -120,3 +120,30 @@ What was built in each phase, and why.
 - 7 worker tests against a real Postgres (`pingboard_jobs_test`); skipped if no DATABASE_URL.
 - Gotcha: editing a bind-mounted config file (elasticmq.conf) doesn't make Compose
   recreate the container. Use `docker compose up -d --force-recreate queue`.
+
+### Step 7 — Dashboard + target (2026-12-07)
+- `dashboard`: one static `index.html` (plain JS, no build step) served by
+  `nginxinc/nginx-unprivileged:1.30-alpine` (official nginx running as non-root,
+  hence port 8080 inside the container). Lists monitors with UP/DOWN/pending,
+  "Add URL" form, delete buttons; refreshes every 10s.
+- **Reverse proxy** in `dashboard/nginx.conf`: the browser calls `/api/...` on the
+  dashboard, nginx forwards to `http://api:8000/`. Same origin → no CORS, and no
+  API address hard-coded in the page. CloudFront will do the same routing in Phase 3.
+- Page builds table cells with `textContent`, never `innerHTML` (no XSS from monitor names).
+- Published on host port **8081** (`8081:8080`): port 8080 on the VM is already
+  taken by another program. Open http://192.168.56.9:8081 from the host.
+- `target`: same nginx image, one page, no published ports. Monitor it as
+  `http://target:8080/` (Compose service name; only containers can resolve it).
+- Config files and pages are bind-mounted read-only; no custom images needed.
+
+### Phase 1 — done (2026-12-07)
+All "Done when" checks passed:
+- `docker compose up` starts all 7 services (postgres, api, queue, checker,
+  worker, dashboard, target); the healthchecks gate the start order.
+- Target added via the dashboard API → UP (6 ms) after the next round.
+- `docker compose stop target` → DOWN in the dashboard + one `ALERT` from the worker.
+- `docker compose up --scale worker=3` → batches spread over all 3 workers;
+  restarting the target gave exactly one `RECOVERED`.
+- Gotcha: the dashboard was "unhealthy" while serving fine. The healthcheck used
+  `localhost`, which resolves to IPv6 `::1` in the container, but nginx's
+  `listen 8080;` is IPv4 only. Healthcheck now uses `127.0.0.1`.

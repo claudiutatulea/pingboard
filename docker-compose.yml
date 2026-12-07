@@ -103,5 +103,36 @@ services:
       queue:
         condition: service_healthy
 
+  dashboard:
+    # Official nginx, built to run as a non-root user (so it listens on 8080, not 80).
+    image: nginxinc/nginx-unprivileged:1.30-alpine
+    volumes:
+      # The page itself, and our config replacing the image's default server block.
+      - ./dashboard/index.html:/usr/share/nginx/html/index.html:ro
+      - ./dashboard/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      # All interfaces, like the api, so you can open it from the host:
+      # http://192.168.56.9:8081   (host port 8081 -> container port 8080;
+      # 8080 on this VM is already used by another program)
+      - "8081:8080"
+    healthcheck:
+      # 127.0.0.1, not localhost: inside this image "localhost" resolves to IPv6 (::1)
+      # first, and `listen 8080;` in nginx.conf is IPv4 only -> "connection refused".
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    depends_on:
+      api:
+        condition: service_healthy
+
+  target:
+    # A dummy site to monitor. Inside the Compose network it's http://target:8080/
+    # `docker compose stop target` simulates an outage.
+    image: nginxinc/nginx-unprivileged:1.30-alpine
+    volumes:
+      - ./target/index.html:/usr/share/nginx/html/index.html:ro
+    # No ports: only the checker needs to reach it, over the Compose network.
+
 volumes:
   pgdata:
