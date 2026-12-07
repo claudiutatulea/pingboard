@@ -1,0 +1,92 @@
+# CI: lint, test and build on every pull request and every push to main.
+# Each job only calls a script from scripts/, so you can run exactly the same
+# thing locally (see the comment at the top of each script).
+name: CI
+
+on:
+  pull_request: # any PR, whatever its target branch
+  push:
+    branches: [main] # after merging: proves main itself is green
+
+# The GITHUB_TOKEN every run gets: allow only reading the code (least privilege).
+# Jobs that need more (e.g. pushing images in Phase 3) will ask for it explicitly.
+permissions:
+  contents: read
+
+# A new push to the same PR/branch cancels the run that's still going for the old commit.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10 # a hung job fails after 10 min instead of burning the 6h default
+    steps:
+      # Actions are pinned to a full commit SHA (immutable); the comment says which
+      # release that is. Dependabot keeps these up to date (Phase 2, step 4).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip # reuse downloaded packages between runs...
+          cache-dependency-path: "**/requirements*.txt" # ...until these files change
+
+      - run: pip install -r requirements-dev.txt
+      - run: bash scripts/lint.sh
+
+  test:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # A Postgres container started next to this job, for the database tests.
+    services:
+      postgres:
+        image: postgres:18-alpine # same image as docker-compose.yml
+        env:
+          POSTGRES_USER: pingboard
+          # Throwaway CI-only database that dies with the job: not a secret.
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: pingboard
+        ports:
+          - 5432:5432
+        # GitHub waits until this healthcheck passes before running the steps.
+        options: >-
+          --health-cmd "pg_isready -U pingboard -d pingboard"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      # The job runs on the VM itself, so Postgres is on localhost (published port).
+      DATABASE_URL: postgresql://pingboard:ci-only-password@localhost:5432/pingboard
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: "**/requirements*.txt"
+
+      - run: pip install -r requirements-dev.txt
+      - run: bash scripts/unit-tests.sh
+
+  build:
+    name: Build image (${{ matrix.component }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Matrix: this job is defined once and runs once per value, in parallel.
+    strategy:
+      fail-fast: false # if one image fails, still finish the other (more info per run)
+      matrix:
+        component: [api, jobs]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - run: bash scripts/build-docker.sh
+        env:
+          COMPONENTS: ${{ matrix.component }}
+          # Full SHA of the commit being tested (scripts default to the short one locally).
+          IMAGE_TAG: ${{ github.sha }}

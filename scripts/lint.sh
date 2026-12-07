@@ -10,6 +10,7 @@ cd "$(git rev-parse --show-toplevel)"
 # nothing to install, locally or on the CI runner.
 HADOLINT_IMAGE="hadolint/hadolint:v2.16.0-debian"
 SHELLCHECK_IMAGE="koalaman/shellcheck:v0.12.0"
+ACTIONLINT_IMAGE="rhysd/actionlint:1.7.12"
 
 echo "==> [lint] ruff check (Python lint rules, see ruff.toml)"
 ruff check api jobs
@@ -25,5 +26,8 @@ done
 
 echo "==> [lint] shellcheck (shell script bugs)"
 docker run --rm -v "$PWD:/mnt:ro" -w /mnt "$SHELLCHECK_IMAGE" scripts/*.sh
+
+echo "==> [lint] actionlint (GitHub Actions workflow files)"
+docker run --rm -v "$PWD:/repo:ro" -w /repo "$ACTIONLINT_IMAGE" -color
 
 echo "==> [lint] Done."

@@ -152,6 +152,20 @@ All "Done when" checks passed:
 
 ## Phase 2 — GitHub + CI
 
+Plan:
+- [x] 1. CI scripts in `scripts/` (lint, unit tests, Docker build), run locally first
+- [x] 2. Workflow `.github/workflows/ci.yml`: jobs lint, test (Postgres service
+       container) and build (matrix: api, jobs); on every PR and push to `main`;
+       pip caching (Docker layer caching only if builds turn out slow)
+- [ ] 3. First PR: push branch, `gh pr create`, `gh pr checks --watch`, merge;
+       branch protection on `main` (CI must pass before merging)
+- [ ] 4. Security: Trivy image scan (fail on CRITICAL) + Dependabot updates for
+       pip packages, base images and GitHub Actions
+- [ ] 5. Smoke test: CI starts the full stack with `docker compose up` and checks
+       that a result for the target reaches `/status`
+
+Not in Phase 2: pushing images to a registry (ECR + OIDC in Phase 3). Cost: €0.
+
 Decisions (2026-12-07):
 - Repo made **public**: enables branch protection on the free plan, unlimited
   Actions minutes. History checked first: no secrets, `.env` never committed.
@@ -176,3 +190,23 @@ workflow YAML stays thin and every stage can be run locally exactly as CI runs i
 - Fixes found by the linters: modern `datetime.UTC`, import order, explicit
   `WORKDIR` in the builder stages (DL3045), and **numeric** `USER 10001`
   (DL3066; Kubernetes `runAsNonRoot` can only verify a numeric UID).
+
+### Step 2 — CI workflow (2026-12-07)
+- `.github/workflows/ci.yml`, triggered by every `pull_request` and by `push` to `main`.
+  Three jobs in parallel, each on a fresh runner VM, each just calling a script:
+  - **lint** → `scripts/lint.sh`
+  - **test** → `scripts/unit-tests.sh`, with a Postgres 18 **service container**
+    (GitHub waits for its `pg_isready` healthcheck; password is CI-only, not a secret)
+  - **build** → `scripts/build-docker.sh`, as a **matrix** (`api`, `jobs`) tagged
+    with the full commit SHA. `fail-fast: false` so one failure doesn't hide the other.
+- `permissions: contents: read`: the run's `GITHUB_TOKEN` can only read code.
+- `concurrency` + `cancel-in-progress`: a new push cancels the outdated run.
+- `timeout-minutes` per job (default would be 6 hours).
+- Actions pinned to **full commit SHAs** (tags can be moved; a SHA can't), with
+  the version in a comment. Dependabot will bump them (step 4).
+- pip cache via `setup-python`, keyed on all `requirements*.txt`.
+- Docker layer cache deliberately left out: the GitHub cache backend needs
+  extra plumbing that breaks "the script runs the same locally". Measure first.
+- `lint.sh` now also runs **actionlint** on workflow files (verified: it catches
+  a misspelled runner label and a misspelled matrix variable before pushing).
+- `build-docker.sh` takes `COMPONENTS=api|jobs` so the matrix builds one image per job.
