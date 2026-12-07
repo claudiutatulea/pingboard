@@ -258,3 +258,18 @@ workflow YAML stays thin and every stage can be run locally exactly as CI runs i
   and `DATABASE_URL` is gone from `.env`. A shell `DATABASE_URL` can no longer
   leak into the containers (verified with `docker compose config`), and it's
   free to mean "how tests on the VM reach Postgres".
+
+### Step 4b — Dependabot rules (2026-12-07)
+- The first Dependabot run opened 4 PRs within minutes, all green in CI and all
+  wrong to merge: postgres 18→19 (major: can't read the old data files, CI can't
+  see it because it starts with an empty DB), python 3.14→3.15 split into two PRs
+  (api and jobs would drift apart; CI and ruff still on 3.14), nginx 1.30→1.31
+  (mainline; we run stable). **Lesson: green CI only proves what the tests test.**
+- `dependabot.yml` now ignores major postgres updates and minor+major python and
+  nginx updates, and groups both Dockerfiles into one PR. Version migrations of
+  databases and languages are planned by hand; patch/security updates still flow
+  (and `--pull` picks up rebuilt `3.14-slim` images).
+- Turned on Dependabot **alerts** + **security updates** (Settings → Advanced
+  Security): immediate PRs for known CVEs, separate from the weekly version updates.
+- Where to check Dependabot: Actions → "Dependabot Updates" (one run per
+  ecosystem, with logs), or Insights → Dependency graph → Dependabot tab.

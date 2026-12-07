@@ -19,12 +19,32 @@ updates:
     directories: ["/api", "/jobs"]
     schedule:
       interval: weekly
+    # Both Dockerfiles in ONE PR, so the api and jobs images always move together.
+    groups:
+      base-images:
+        patterns: ["*"]
+    ignore:
+      # A new Python version (3.14 -> 3.15) is a planned migration: CI's
+      # setup-python and ruff.toml must change in the same PR. Do it by hand.
+      # (Security fixes within 3.14-slim arrive anyway: build-docker.sh uses --pull.)
+      - dependency-name: "python"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
 
   # Images in docker-compose.yml (postgres, elasticmq, nginx-unprivileged).
   - package-ecosystem: docker-compose
     directory: "/"
     schedule:
       interval: weekly
+    ignore:
+      # A major Postgres version can't open the previous version's data files:
+      # it needs a data migration (pg_upgrade or dump/restore), not a tag bump.
+      # CI can't catch this: it always starts with an empty database.
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
+      # We run nginx's *stable* line (even minor, e.g. 1.30); odd minors (1.31)
+      # are "mainline". Moving to the next stable line is a deliberate choice.
+      - dependency-name: "nginxinc/nginx-unprivileged"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
 
   # Actions in .github/workflows (bumps the pinned SHAs and the "# vX" comments).
   - package-ecosystem: github-actions
