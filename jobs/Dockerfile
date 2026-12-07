@@ -5,7 +5,7 @@
 # Build from the jobs/ folder:  docker build -t pingboard-jobs ./jobs
 
 # ---------- Stage 1: builder ----------
-FROM python:3.14-slim AS builder
+FROM python:3.15-slim AS builder
 # Venv without pip; the base image's pip installs into it (see api/Dockerfile for details).
 RUN python -m venv --without-pip /opt/venv
 WORKDIR /build
@@ -13,7 +13,7 @@ COPY requirements.txt .
 RUN pip --python /opt/venv/bin/python install --no-cache-dir -r requirements.txt
 
 # ---------- Stage 2: runtime ----------
-FROM python:3.14-slim AS runtime
+FROM python:3.15-slim AS runtime
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PATH="/opt/venv/bin:$PATH"
