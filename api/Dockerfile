@@ -8,6 +8,7 @@ FROM python:3.14-slim AS builder
 # A venv in a fixed path is easy to copy into the next stage as one folder.
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
+WORKDIR /build
 
 # Copy ONLY the requirements first: this layer (and the slow pip install below)
 # is cached and reused until requirements.txt itself changes.
@@ -37,7 +38,8 @@ COPY app/ ./app/
 # (uvicorn's default is stderr). Container logs belong on stdout.
 COPY logging.json .
 
-USER appuser
+# Numeric UID, not the name: Kubernetes' runAsNonRoot can only verify a number.
+USER 10001
 
 EXPOSE 8000
 

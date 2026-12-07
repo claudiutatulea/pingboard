@@ -1,0 +1,5 @@
+# Everything needed to lint and test the whole repo (locally and in CI):
+#   pip install -r requirements-dev.txt
+-r api/requirements-dev.txt
+-r jobs/requirements-dev.txt
+ruff==0.17.6

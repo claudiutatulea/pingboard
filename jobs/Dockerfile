@@ -8,6 +8,7 @@
 FROM python:3.14-slim AS builder
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
+WORKDIR /build
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
@@ -20,7 +21,8 @@ RUN useradd --create-home --uid 10001 appuser
 WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
 COPY app/ ./app/
-USER appuser
+# Numeric UID, not the name: Kubernetes' runAsNonRoot can only verify a number.
+USER 10001
 
 # No EXPOSE: nothing connects TO the checker/worker; they only make outgoing calls.
 # No HEALTHCHECK: there's no HTTP server to ask. If the process dies, the

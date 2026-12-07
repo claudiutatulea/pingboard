@@ -60,8 +60,7 @@ def handle_result(conn: psycopg.Connection, result: dict) -> str:
                VALUES (%s, %s, %s, %s, %s)
                ON CONFLICT (monitor_id, checked_at) DO NOTHING
                RETURNING id""",
-            (monitor_id, result["checked_at"], result["status_code"],
-             result["response_ms"], result["is_up"]),
+            (monitor_id, result["checked_at"], result["status_code"], result["response_ms"], result["is_up"]),
         ).fetchone()
         if inserted is None:
             log.info("Duplicate result for monitor %s at %s; ignored", monitor_id, result["checked_at"])
@@ -73,7 +72,11 @@ def handle_result(conn: psycopg.Connection, result: dict) -> str:
     if was_up is True and not result["is_up"]:
         log.warning(
             "ALERT monitor %s %r (%s) is DOWN: status=%s error=%s",
-            monitor_id, name, url, result["status_code"], result.get("error"),
+            monitor_id,
+            name,
+            url,
+            result["status_code"],
+            result.get("error"),
         )
     elif was_up is False and result["is_up"]:
         log.info("RECOVERED monitor %s %r (%s) is UP again", monitor_id, name, url)

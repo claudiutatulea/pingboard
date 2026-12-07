@@ -147,3 +147,66 @@ All "Done when" checks passed:
 - Gotcha: the dashboard was "unhealthy" while serving fine. The healthcheck used
   `localhost`, which resolves to IPv6 `::1` in the container, but nginx's
   `listen 8080;` is IPv4 only. Healthcheck now uses `127.0.0.1`.
+
+---
+
+## Phase 2 — GitHub + CI
+
+Plan:
+- [x] 1. CI scripts in `scripts/` (lint, unit tests, Docker build), run locally first
+- [x] 2. Workflow `.github/workflows/ci.yml`: jobs lint, test (Postgres service
+       container) and build (matrix: api, jobs); on every PR and push to `main`;
+       pip caching (Docker layer caching only if builds turn out slow)
+- [ ] 3. First PR: push branch, `gh pr create`, `gh pr checks --watch`, merge;
+       branch protection on `main` (CI must pass before merging)
+- [ ] 4. Security: Trivy image scan (fail on CRITICAL) + Dependabot updates for
+       pip packages, base images and GitHub Actions
+- [ ] 5. Smoke test: CI starts the full stack with `docker compose up` and checks
+       that a result for the target reaches `/status`
+
+Not in Phase 2: pushing images to a registry (ECR + OIDC in Phase 3). Cost: €0.
+
+Decisions (2026-12-07):
+- Repo made **public**: enables branch protection on the free plan, unlimited
+  Actions minutes. History checked first: no secrets, `.env` never committed.
+  Commits now use the GitHub noreply email (personal email blocked on push).
+- **Trunk-based** branching: short-lived feature branches → PR → `main`.
+  Environments (Phase 7) will promote the same image, not merge between branches.
+  (devopsscripts used long-lived dev/qa/main branches; simpler this way.)
+
+### Step 1 — CI scripts, run locally first (2026-12-07)
+Same convention as devopsscripts: each CI stage is a script in `scripts/`, so the
+workflow YAML stays thin and every stage can be run locally exactly as CI runs it.
+- `scripts/lint.sh`: ruff check + ruff format --check (Python), hadolint
+  (Dockerfiles), shellcheck (scripts). Linters run as pinned Docker images:
+  nothing to install.
+- `scripts/unit-tests.sh`: both suites; requires `DATABASE_URL` (fails early if missing).
+- `scripts/build-docker.sh`: builds both images tagged with the short git SHA
+  (immutable: one tag = one exact code version) + OCI labels (revision, created,
+  source). Optional `REGISTRY` prefix for Phase 3 (ECR).
+- `ruff.toml`: one config for the repo. Rule sets E/W/F/I/B/UP/S (S = bandit security).
+  `known-first-party = ["app"]` so imports of our own code are sorted correctly.
+- Root `requirements-dev.txt` installs everything (api + jobs + ruff) in one go.
+- Fixes found by the linters: modern `datetime.UTC`, import order, explicit
+  `WORKDIR` in the builder stages (DL3045), and **numeric** `USER 10001`
+  (DL3066; Kubernetes `runAsNonRoot` can only verify a numeric UID).
+
+### Step 2 — CI workflow (2026-12-07)
+- `.github/workflows/ci.yml`, triggered by every `pull_request` and by `push` to `main`.
+  Three jobs in parallel, each on a fresh runner VM, each just calling a script:
+  - **lint** → `scripts/lint.sh`
+  - **test** → `scripts/unit-tests.sh`, with a Postgres 18 **service container**
+    (GitHub waits for its `pg_isready` healthcheck; password is CI-only, not a secret)
+  - **build** → `scripts/build-docker.sh`, as a **matrix** (`api`, `jobs`) tagged
+    with the full commit SHA. `fail-fast: false` so one failure doesn't hide the other.
+- `permissions: contents: read`: the run's `GITHUB_TOKEN` can only read code.
+- `concurrency` + `cancel-in-progress`: a new push cancels the outdated run.
+- `timeout-minutes` per job (default would be 6 hours).
+- Actions pinned to **full commit SHAs** (tags can be moved; a SHA can't), with
+  the version in a comment. Dependabot will bump them (step 4).
+- pip cache via `setup-python`, keyed on all `requirements*.txt`.
+- Docker layer cache deliberately left out: the GitHub cache backend needs
+  extra plumbing that breaks "the script runs the same locally". Measure first.
+- `lint.sh` now also runs **actionlint** on workflow files (verified: it catches
+  a misspelled runner label and a misspelled matrix variable before pushing).
+- `build-docker.sh` takes `COMPONENTS=api|jobs` so the matrix builds one image per job.

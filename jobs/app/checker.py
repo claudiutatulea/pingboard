@@ -13,7 +13,7 @@ from the environment by itself.
 import json
 import os
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import boto3
 import httpx2
@@ -45,7 +45,7 @@ def run_round(api_url: str, queue_url: str, timeout: float, sqs) -> None:
         message = {
             "monitor_id": monitor["id"],
             "url": monitor["url"],
-            "checked_at": datetime.now(timezone.utc).isoformat(),
+            "checked_at": datetime.now(UTC).isoformat(),
             **result,
         }
         sqs.send_message(QueueUrl=queue_url, MessageBody=json.dumps(message))
