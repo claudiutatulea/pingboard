@@ -90,3 +90,11 @@ jobs:
           COMPONENTS: ${{ matrix.component }}
           # Full SHA of the commit being tested (scripts default to the short one locally).
           IMAGE_TAG: ${{ github.sha }}
+
+      # Scan in the same job: the image only exists on this runner VM.
+      # (The job keeps its name "Build image (...)": the ruleset requires checks
+      # by exact name, and renaming the job would block every PR.)
+      - run: bash scripts/scan-docker.sh
+        env:
+          COMPONENTS: ${{ matrix.component }}
+          IMAGE_TAG: ${{ github.sha }}

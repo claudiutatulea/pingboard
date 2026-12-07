@@ -6,18 +6,20 @@
 
 # ---------- Stage 1: builder ----------
 FROM python:3.14-slim AS builder
-RUN python -m venv /opt/venv
-ENV PATH="/opt/venv/bin:$PATH"
+# Venv without pip; the base image's pip installs into it (see api/Dockerfile for details).
+RUN python -m venv --without-pip /opt/venv
 WORKDIR /build
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip --python /opt/venv/bin/python install --no-cache-dir -r requirements.txt
 
 # ---------- Stage 2: runtime ----------
 FROM python:3.14-slim AS runtime
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PATH="/opt/venv/bin:$PATH"
-RUN useradd --create-home --uid 10001 appuser
+# Non-root user + no pip in the shipped image (see api/Dockerfile).
+RUN useradd --create-home --uid 10001 appuser \
+    && python -m pip uninstall --yes pip
 WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
 COPY app/ ./app/

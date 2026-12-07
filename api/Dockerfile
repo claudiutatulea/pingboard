@@ -6,14 +6,16 @@
 FROM python:3.14-slim AS builder
 
 # A venv in a fixed path is easy to copy into the next stage as one folder.
-RUN python -m venv /opt/venv
-ENV PATH="/opt/venv/bin:$PATH"
+# --without-pip: the venv gets no copy of pip. pip is a build tool; the app never
+# needs it, and pip bundles its own copies of urllib3, msgpack... that scanners flag.
+RUN python -m venv --without-pip /opt/venv
 WORKDIR /build
 
 # Copy ONLY the requirements first: this layer (and the slow pip install below)
 # is cached and reused until requirements.txt itself changes.
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# The base image's pip installs INTO the venv (--python), without living in it.
+RUN pip --python /opt/venv/bin/python install --no-cache-dir -r requirements.txt
 
 
 # ---------- Stage 2: runtime — what actually ships ----------
@@ -25,8 +27,10 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PATH="/opt/venv/bin:$PATH"
 
-# Create an unprivileged user with a fixed UID (handy for Kubernetes securityContext later).
-RUN useradd --create-home --uid 10001 appuser
+# Create an unprivileged user with a fixed UID (handy for Kubernetes securityContext later),
+# and remove the base image's own pip: no package installer in the shipped image.
+RUN useradd --create-home --uid 10001 appuser \
+    && python -m pip uninstall --yes pip
 
 WORKDIR /app
 
