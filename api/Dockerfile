@@ -33,6 +33,9 @@ WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
 # Copy the code last: it changes most often, so it should be the last layer.
 COPY app/ ./app/
+# Uvicorn's default logging config with one change: server logs go to stdout
+# (uvicorn's default is stderr). Container logs belong on stdout.
+COPY logging.json .
 
 USER appuser
 
@@ -45,4 +48,4 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
 
 # Exec form (a JSON list): uvicorn runs as PID 1 and receives stop signals directly,
 # so `docker stop` shuts it down cleanly instead of killing it after 10s.
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--log-config", "logging.json"]

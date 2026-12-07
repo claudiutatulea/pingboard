@@ -57,6 +57,8 @@ services:
 
   checker:
     build: ./jobs
+    # Name the image, so the worker below reuses the same one instead of building a copy.
+    image: pingboard-jobs
     # (No `command:` needed: the image's default CMD runs the checker.)
     environment:
       API_URL: ${API_URL}
@@ -69,6 +71,33 @@ services:
       CHECK_TIMEOUT_SECONDS: ${CHECK_TIMEOUT_SECONDS}
       # Note: no DATABASE_URL. The checker never talks to Postgres.
     depends_on:
+      api:
+        condition: service_healthy
+      queue:
+        condition: service_healthy
+
+  worker:
+    # Same image as the checker (which builds it), different program.
+    # No `build:` here: two services building the same image name in parallel
+    # collide. `pull_policy: never` = it's a local image, don't look on Docker Hub.
+    image: pingboard-jobs
+    pull_policy: never
+    command: ["python", "-m", "app.worker"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      SQS_QUEUE_URL: ${SQS_QUEUE_URL}
+      AWS_ENDPOINT_URL_SQS: ${AWS_ENDPOINT_URL_SQS}
+      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+      # Note: no API_URL and no check settings: the worker only needs DB + queue.
+    # The worker notices a stop request only after its current 10s long-poll
+    # returns, so allow 15s before Docker force-kills it (default is 10s).
+    stop_grace_period: 15s
+    # No ports and no container_name: that's what lets `--scale worker=3` run
+    # three copies (fixed names/ports would collide).
+    depends_on:
+      # api: it creates the tables at startup (schema.sql).
       api:
         condition: service_healthy
       queue:

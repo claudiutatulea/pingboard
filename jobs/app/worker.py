@@ -98,9 +98,12 @@ def main() -> None:
             response = sqs.receive_message(
                 QueueUrl=queue_url, MaxNumberOfMessages=10, WaitTimeSeconds=WAIT_SECONDS
             )
-            for message in response.get("Messages", []):
+            messages = response.get("Messages", [])
+            saved = 0
+            for message in messages:
                 try:
-                    handle_result(conn, json.loads(message["Body"]))
+                    if handle_result(conn, json.loads(message["Body"])) == "saved":
+                        saved += 1
                 except psycopg.OperationalError:
                     raise  # lost the database: handled below (reconnect)
                 except Exception:
@@ -110,6 +113,8 @@ def main() -> None:
                     continue
                 # Delete only AFTER the result is safely in Postgres.
                 sqs.delete_message(QueueUrl=queue_url, ReceiptHandle=message["ReceiptHandle"])
+            if messages:
+                log.info("Batch done: %d message(s) received, %d saved", len(messages), saved)
 
         except psycopg.OperationalError as exc:
             log.error("Database problem (%s); reconnecting in 5s", exc)

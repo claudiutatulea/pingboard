@@ -89,3 +89,34 @@ What was built in each phase, and why.
 - Logs explicitly to stdout (Python's logging defaults to stderr).
 - Note: ElasticMQ keeps messages in memory; restarting `queue` loses unread
   messages. Fine for a local stand-in; real SQS stores them durably.
+- Changed the API port to `"8000:8000"` (all interfaces) to reach it from the host
+  via the VirtualBox host-only network (http://192.168.56.9:8000). Safe because
+  host-only is reachable only from the host. Caveats: Docker-published ports
+  bypass `ufw`, and the API has no auth, so don't do this on a bridged network.
+
+### Step 6 — Worker (2026-12-04)
+- `jobs/app/worker.py` (same image as the checker, `command: python -m app.worker`):
+  long-polls SQS (10 messages, 10s wait), saves each result to `checks`, and
+  deletes the message **only after** the DB commit. A crash in between means
+  the message is redelivered, never lost.
+- SQS is **at-least-once**: duplicates happen. The worker is idempotent thanks to
+  a unique index on `checks(monitor_id, checked_at)` + `INSERT ... ON CONFLICT DO NOTHING`.
+- `SELECT ... FOR UPDATE` on the monitor row: workers take turns per monitor, so
+  with 3 workers an up→down change still gives exactly one ALERT.
+- ALERT (WARNING) on up→down, RECOVERED on down→up, logged only after COMMIT.
+  A monitor whose *first* result is down doesn't alert (no transition).
+- Dead-letter queue `check-results-dlq`: a message failing 5 times is moved there
+  instead of being retried forever (poison message).
+- Survives the queue or DB going away: logs, waits 5s, reconnects.
+- `stop_grace_period: 15s` because a stop is noticed only after the 10s long-poll.
+- Compose: only `checker` builds `pingboard-jobs`; `worker` uses it with
+  `pull_policy: never`. (Both building the same image name in parallel collided.)
+- No `ports`/`container_name` on the worker, so `--scale worker=3` works. Verified:
+  3 workers shared the batches, and stopping a target gave exactly one ALERT.
+- First schema change: the index became unique (`DROP INDEX IF EXISTS` + new index).
+  Next change of this kind → introduce Alembic.
+- API logs now go to stdout (`api/logging.json` = uvicorn's default with stdout).
+- Checker/worker share `jobs/app/common.py` (stdout logging, SIGTERM handling).
+- 7 worker tests against a real Postgres (`pingboard_jobs_test`); skipped if no DATABASE_URL.
+- Gotcha: editing a bind-mounted config file (elasticmq.conf) doesn't make Compose
+  recreate the container. Use `docker compose up -d --force-recreate queue`.
