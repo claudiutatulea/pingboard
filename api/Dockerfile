@@ -3,7 +3,7 @@
 #   docker build -t pingboard-api ./api
 
 # ---------- Stage 1: builder — install dependencies into a virtualenv ----------
-FROM python:3.14-slim AS builder
+FROM python:3.15-slim AS builder
 
 # A venv in a fixed path is easy to copy into the next stage as one folder.
 # --without-pip: the venv gets no copy of pip. pip is a build tool; the app never
@@ -19,7 +19,7 @@ RUN pip --python /opt/venv/bin/python install --no-cache-dir -r requirements.txt
 
 
 # ---------- Stage 2: runtime — what actually ships ----------
-FROM python:3.14-slim AS runtime
+FROM python:3.15-slim AS runtime
 
 # PYTHONUNBUFFERED: print logs immediately (to stdout) instead of buffering them.
 # PYTHONDONTWRITEBYTECODE: don't write .pyc files into the container.
