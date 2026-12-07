@@ -2,6 +2,6 @@
 # AWS SDK for Python (SQS client). Lambda (Phase 5) has boto3 built in.
 boto3==1.44.18
 # HTTP client: pings the monitored URLs and calls the API.
-httpx2==2.17.2
+httpx2==2.18.0
 # Postgres driver (worker only; the checker never touches the database).
 psycopg[binary]==3.3.9
