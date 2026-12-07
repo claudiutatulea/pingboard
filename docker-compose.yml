@@ -109,7 +109,7 @@ services:
 
   dashboard:
     # Official nginx, built to run as a non-root user (so it listens on 8080, not 80).
-    image: nginxinc/nginx-unprivileged:1.30-alpine
+    image: nginxinc/nginx-unprivileged:1.31-alpine
     volumes:
       # The page itself, and our config replacing the image's default server block.
       - ./dashboard/index.html:/usr/share/nginx/html/index.html:ro
@@ -133,7 +133,7 @@ services:
   target:
     # A dummy site to monitor. Inside the Compose network it's http://target:8080/
     # `docker compose stop target` simulates an outage.
-    image: nginxinc/nginx-unprivileged:1.30-alpine
+    image: nginxinc/nginx-unprivileged:1.31-alpine
     volumes:
       - ./target/index.html:/usr/share/nginx/html/index.html:ro
     # No ports: only the checker needs to reach it, over the Compose network.
