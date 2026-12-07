@@ -1,0 +1,23 @@
+# Ruff: Python linter + formatter. One config for the whole repo, used locally and in CI.
+# Docs: https://docs.astral.sh/ruff/
+line-length = 110
+target-version = "py314"
+
+[lint]
+# Rule sets (each letter is a family of checks):
+#   E, W  pycodestyle   style errors / warnings
+#   F     pyflakes      real bugs: unused imports, undefined names...
+#   I     isort         import order
+#   B     bugbear       likely bugs and design problems
+#   UP    pyupgrade     use modern syntax for our Python version
+#   S     bandit        security issues (hard-coded secrets, SQL built from strings...)
+select = ["E", "W", "F", "I", "B", "UP", "S"]
+
+[lint.per-file-ignores]
+# `assert` is how pytest tests work; bandit flags it because asserts vanish with python -O.
+"**/tests/**" = ["S101"]
+
+[lint.isort]
+# Our code lives in api/app and jobs/app; ruff runs from the repo root and can't
+# guess that `app` is ours, so it would sort it in with third-party libraries.
+known-first-party = ["app"]

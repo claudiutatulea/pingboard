@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Build both Docker images (api, jobs), tagged with the git commit SHA.
+#
+#   bash scripts/build-docker.sh                      # tag = current short SHA
+#   IMAGE_TAG=test bash scripts/build-docker.sh       # custom tag
+#   REGISTRY=1234.dkr.ecr.eu-central-1.amazonaws.com bash scripts/build-docker.sh   # Phase 3
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+# The SHA tag ties every image to the exact code it was built from (immutable).
+IMAGE_TAG="${IMAGE_TAG:-$(git rev-parse --short HEAD)}"
+# Optional registry prefix, empty for local builds.
+PREFIX="${REGISTRY:+${REGISTRY}/}"
+
+for component in api jobs; do
+  image="${PREFIX}pingboard-${component}:${IMAGE_TAG}"
+  echo "==> [build-docker] $image"
+  docker build \
+    --tag "$image" \
+    --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+    --label "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --label "org.opencontainers.image.source=https://github.com/claudiutatulea/pingboard" \
+    "$component"
+done
+
+echo "==> [build-docker] Done."

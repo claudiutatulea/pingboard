@@ -1,4 +1,4 @@
-"""Pingboard API: the HTTP endpoints. """
+"""Pingboard API: the HTTP endpoints."""
 
 import os
 from contextlib import asynccontextmanager

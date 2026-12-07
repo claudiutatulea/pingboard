@@ -147,3 +147,32 @@ All "Done when" checks passed:
 - Gotcha: the dashboard was "unhealthy" while serving fine. The healthcheck used
   `localhost`, which resolves to IPv6 `::1` in the container, but nginx's
   `listen 8080;` is IPv4 only. Healthcheck now uses `127.0.0.1`.
+
+---
+
+## Phase 2 — GitHub + CI
+
+Decisions (2026-12-07):
+- Repo made **public**: enables branch protection on the free plan, unlimited
+  Actions minutes. History checked first: no secrets, `.env` never committed.
+  Commits now use the GitHub noreply email (personal email blocked on push).
+- **Trunk-based** branching: short-lived feature branches → PR → `main`.
+  Environments (Phase 7) will promote the same image, not merge between branches.
+  (devopsscripts used long-lived dev/qa/main branches; simpler this way.)
+
+### Step 1 — CI scripts, run locally first (2026-12-07)
+Same convention as devopsscripts: each CI stage is a script in `scripts/`, so the
+workflow YAML stays thin and every stage can be run locally exactly as CI runs it.
+- `scripts/lint.sh`: ruff check + ruff format --check (Python), hadolint
+  (Dockerfiles), shellcheck (scripts). Linters run as pinned Docker images:
+  nothing to install.
+- `scripts/unit-tests.sh`: both suites; requires `DATABASE_URL` (fails early if missing).
+- `scripts/build-docker.sh`: builds both images tagged with the short git SHA
+  (immutable: one tag = one exact code version) + OCI labels (revision, created,
+  source). Optional `REGISTRY` prefix for Phase 3 (ECR).
+- `ruff.toml`: one config for the repo. Rule sets E/W/F/I/B/UP/S (S = bandit security).
+  `known-first-party = ["app"]` so imports of our own code are sorted correctly.
+- Root `requirements-dev.txt` installs everything (api + jobs + ruff) in one go.
+- Fixes found by the linters: modern `datetime.UTC`, import order, explicit
+  `WORKDIR` in the builder stages (DL3045), and **numeric** `USER 10001`
+  (DL3066; Kubernetes `runAsNonRoot` can only verify a numeric UID).
