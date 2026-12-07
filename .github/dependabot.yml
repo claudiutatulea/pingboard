@@ -1,0 +1,36 @@
+# Dependabot: opens PRs that bump our pinned versions. Each PR runs CI like any other,
+# so an update that breaks something shows up red before anyone merges it.
+# Docs: https://docs.github.com/code-security/dependabot/working-with-dependabot/dependabot-options-reference
+version: 2
+
+updates:
+  # Python packages in requirements*.txt (api, jobs, and the root dev file).
+  - package-ecosystem: pip
+    directories: ["/", "/api", "/jobs"]
+    schedule:
+      interval: weekly
+    # One PR per week for all Python updates instead of one PR per package.
+    groups:
+      python:
+        patterns: ["*"]
+
+  # Base images in the Dockerfiles (FROM python:3.14-slim).
+  - package-ecosystem: docker
+    directories: ["/api", "/jobs"]
+    schedule:
+      interval: weekly
+
+  # Images in docker-compose.yml (postgres, elasticmq, nginx-unprivileged).
+  - package-ecosystem: docker-compose
+    directory: "/"
+    schedule:
+      interval: weekly
+
+  # Actions in .github/workflows (bumps the pinned SHAs and the "# vX" comments).
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

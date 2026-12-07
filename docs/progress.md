@@ -157,9 +157,9 @@ Plan:
 - [x] 2. Workflow `.github/workflows/ci.yml`: jobs lint, test (Postgres service
        container) and build (matrix: api, jobs); on every PR and push to `main`;
        pip caching (Docker layer caching only if builds turn out slow)
-- [ ] 3. First PR: push branch, `gh pr create`, `gh pr checks --watch`, merge;
+- [x] 3. First PR: push branch, `gh pr create`, `gh pr checks --watch`, merge;
        branch protection on `main` (CI must pass before merging)
-- [ ] 4. Security: Trivy image scan (fail on CRITICAL) + Dependabot updates for
+- [x] 4. Security: Trivy image scan (fail on CRITICAL) + Dependabot updates for
        pip packages, base images and GitHub Actions
 - [ ] 5. Smoke test: CI starts the full stack with `docker compose up` and checks
        that a result for the target reaches `/status`
@@ -210,3 +210,51 @@ workflow YAML stays thin and every stage can be run locally exactly as CI runs i
 - `lint.sh` now also runs **actionlint** on workflow files (verified: it catches
   a misspelled runner label and a misspelled matrix variable before pushing).
 - `build-docker.sh` takes `COMPONENTS=api|jobs` so the matrix builds one image per job.
+
+### Step 3 — First PR + branch protection (2026-12-07)
+- PR #1 (`phase-2-ci`): all 4 checks green on the first run (~35 s, jobs in
+  parallel); 7 + 12 tests ran against the Postgres service container.
+- Ruleset `protect-main` (Settings → Rules → Rulesets) on the default branch:
+  restrict deletions, block force pushes, require a PR (0 approvals: you can't
+  approve your own PR), require the checks `Lint`, `Unit tests`,
+  `Build image (api)`, `Build image (jobs)` from the GitHub Actions source. No bypass.
+- Verified: a direct `git push` to `main` is rejected.
+- Merged with `gh pr merge --squash --delete-branch`; CI ran again on `main` (push event).
+- Check names = the jobs' `name:` (without the `CI/` prefix and `(pull_request)`
+  suffix that `gh` displays). **Renaming a job means updating the ruleset**, or
+  every PR waits forever for a check that never comes.
+- From now on every change, docs included, goes through a branch + PR.
+
+### Step 4 — Image scanning + Dependabot (2026-12-07)
+- First Trivy scan: 0 CRITICAL, but 12 fixable HIGH per image. Root causes:
+  - 5 were **pip's own vendored libraries** (urllib3, msgpack, setuptools inside
+    `pip/_vendor`), from two copies of pip: the base image's and the venv's.
+    Fix: venv created `--without-pip`, packages installed into it by the base
+    image's pip (`pip --python /opt/venv/bin/python install ...`), and the base
+    pip uninstalled in the runtime stage. No package installer ships anymore.
+  - 7 were OS packages (OpenSSL, zstd) fixed in Debian but not yet in the
+    `python:3.14-slim` image. Fix: `docker build --pull` always checks for a
+    newer base image, so the fix arrives with Docker's next rebuild.
+- `scripts/scan-docker.sh`: Trivy (pinned by version **and digest**: security
+  tools are a supply-chain target) prints all HIGH/CRITICAL as a report, then
+  **fails only on fixable CRITICAL** (`--ignore-unfixed`). An unfixed CVE isn't
+  actionable; blocking on it would keep every PR red. Stricter later = add HIGH.
+- Gate verified both ways: our images pass; an old `python:3.12.0-slim-bookworm`
+  fails with 13 fixable CRITICAL (e.g. CVE-2023-45853 in zlib). An EOL Debian
+  (buster) passes, because its CRITICALs will never get a fix: a reminder that
+  "no fixable CVEs" isn't "safe", and EOL images must be replaced anyway.
+- CI: scan runs inside the existing build job (the image only exists on that
+  runner); the job keeps its name so the required checks still match.
+- `.github/dependabot.yml`: weekly PRs for pip (grouped), Dockerfile base
+  images, docker-compose images and GitHub Actions SHAs (grouped).
+  Not covered: images pinned inside scripts (hadolint, shellcheck, actionlint,
+  trivy) and the CI Postgres service image: update those by hand.
+- Gotcha: the VM disk filled up (40 GB, 100%) mid-step; two file writes failed.
+  12 GB were old snap revisions in /var/lib/snapd.
+- Gotcha #2 (same as Phase 1 step 4): a `DATABASE_URL` exported in the shell for
+  the tests overrode `.env`, and the api container exited trying `localhost`.
+  Structural fix: `docker-compose.yml` now **builds** the containers' URL from
+  `POSTGRES_USER/PASSWORD/DB` (`postgresql://${POSTGRES_USER}:...@postgres:5432/...`),
+  and `DATABASE_URL` is gone from `.env`. A shell `DATABASE_URL` can no longer
+  leak into the containers (verified with `docker compose config`), and it's
+  free to mean "how tests on the VM reach Postgres".

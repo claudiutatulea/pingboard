@@ -29,7 +29,10 @@ services:
   api:
     build: ./api
     environment:
-      DATABASE_URL: ${DATABASE_URL}
+      # Built here from the POSTGRES_* settings instead of read from a DATABASE_URL
+      # variable: a DATABASE_URL exported in your shell (e.g. for the tests, which
+      # use localhost) would otherwise override .env and break the container. Twice.
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
     ports:
       - "8000:8000"
     depends_on:
@@ -84,7 +87,8 @@ services:
     pull_policy: never
     command: ["python", "-m", "app.worker"]
     environment:
-      DATABASE_URL: ${DATABASE_URL}
+      # Built from POSTGRES_* (see the api service for why).
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       SQS_QUEUE_URL: ${SQS_QUEUE_URL}
       AWS_ENDPOINT_URL_SQS: ${AWS_ENDPOINT_URL_SQS}
       AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION}

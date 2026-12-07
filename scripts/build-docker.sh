@@ -20,7 +20,10 @@ COMPONENTS="${COMPONENTS:-api jobs}"
 for component in $COMPONENTS; do
   image="${PREFIX}pingboard-${component}:${IMAGE_TAG}"
   echo "==> [build-docker] $image"
+  # --pull: always check for a newer base image (python:3.14-slim gets rebuilt
+  # with OS security fixes; without --pull Docker keeps using the old local copy).
   docker build \
+    --pull \
     --tag "$image" \
     --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
     --label "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
