@@ -161,7 +161,7 @@ Plan:
        branch protection on `main` (CI must pass before merging)
 - [x] 4. Security: Trivy image scan (fail on CRITICAL) + Dependabot updates for
        pip packages, base images and GitHub Actions
-- [ ] 5. Smoke test: CI starts the full stack with `docker compose up` and checks
+- [x] 5. Smoke test: CI starts the full stack with `docker compose up` and checks
        that a result for the target reaches `/status`
 
 Not in Phase 2: pushing images to a registry (ECR + OIDC in Phase 3). Cost: €0.
@@ -273,3 +273,30 @@ workflow YAML stays thin and every stage can be run locally exactly as CI runs i
   Security): immediate PRs for known CVEs, separate from the weekly version updates.
 - Where to check Dependabot: Actions → "Dependabot Updates" (one run per
   ecosystem, with logs), or Insights → Dependency graph → Dependabot tab.
+
+### Step 5 — Full-stack smoke test (2026-12-07)
+- `scripts/smoke-test.sh` automates Phase 1's "Done when" list: `up --wait`
+  (all healthchecks pass) → add a monitor through the dashboard's `/api` proxy
+  → it turns UP → `stop target` → DOWN in `/status` + an ALERT in the worker logs.
+- Isolated: own Compose project (`-p pingboard-smoke`) and
+  `docker-compose.smoke.yml`, which removes all published ports with `!reset []`.
+  Runs next to the normal stack on the same VM without port clashes or touching
+  its data; `down --volumes` deletes only the smoke project's volume.
+- Uses `--env-file .env.example` (committed defaults, no local `.env` needed) and
+  `CHECK_INTERVAL_SECONDS=5` from the shell (Compose precedence, on purpose this time).
+- Talks to the stack from inside: busybox `wget` in the dashboard container,
+  so the nginx reverse proxy is tested too.
+- Polls with a 90 s timeout instead of fixed sleeps. On failure it prints the
+  container logs before cleanup (`trap ... EXIT`): in CI they're the only evidence.
+  Verified both ways: passes in ~60 s locally; a broken expectation fails with
+  a clear TIMEOUT line + logs, and leaves nothing behind.
+- shellcheck caught a flaky-test bug before it ever ran in CI: `compose logs | grep -q`
+  under `pipefail` can fail even when grep matches (grep exits early, the writer
+  gets a broken pipe). Fixed with process substitution: `grep -q ... < <(cmd)`.
+- CI: new `Smoke test` job, added to the ruleset's required checks.
+
+### Phase 2 — done (2026-12-07)
+Every PR now gets: lint (ruff, hadolint, shellcheck, actionlint), unit tests
+against a real Postgres, both images built and scanned by Trivy, and a full-stack
+smoke test. `main` only accepts green PRs. Dependabot proposes updates weekly
+and security fixes immediately. Cost: €0.
