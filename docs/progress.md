@@ -300,3 +300,51 @@ Every PR now gets: lint (ruff, hadolint, shellcheck, actionlint), unit tests
 against a real Postgres, both images built and scanned by Trivy, and a full-stack
 smoke test. `main` only accepts green PRs. Dependabot proposes updates weekly
 and security fixes immediately. Cost: €0.
+
+## Phase 3 — Terraform: AWS foundations
+
+Plan:
+- [ ] 0. Prerequisites (you, in the AWS console, €0): permissions for the
+       Terraform user, region choice, check billing alerts reach your email
+- [ ] 1. `infra/bootstrap`: S3 state bucket (versioned, encrypted, no public
+       access, S3-native locking), AWS Budget alarm, GitHub OIDC provider.
+       Long-lived: the only stack not destroyed routinely. Terraform fmt/validate
+       added to `scripts/lint.sh`. Cost: < €0.10/month
+- [ ] 2. `infra/dev` + network: VPC across 2 AZs, public + private subnets,
+       security groups, **no NAT gateway**. First destroy → apply drill. Cost: €0
+- [ ] 3. ECR repos (api, jobs) + CI pushes images on merge to `main` via OIDC:
+       an IAM role only this repo's `main` branch can assume, allowed to push to
+       those 2 repos only. No AWS keys stored in GitHub. Cost: ~€0.03/month
+- [ ] 4. RDS Postgres in the private subnets (db.t4g.micro, single-AZ, password
+       managed by RDS in Secrets Manager, no final snapshot, no deletion
+       protection in dev). Cost: ~€0.02/hour while it exists → destroy after sessions
+- [ ] 5. Frontend: private S3 bucket + CloudFront (Origin Access Control), the
+       dashboard uploaded. `/api` stays unwired until Phase 4. Cost: €0 (free tier)
+- [ ] 5b. Custom domain: the dashboard at `pingboard.sodeep.link` (existing
+       Route 53 zone from devopsscripts). ACM certificate in **us-east-1**
+       (CloudFront only takes certificates from there), validated by DNS records,
+       plus an alias record → CloudFront. Cost: €0 (public ACM certs are free; the
+       zone already costs $0.50/month). The zone itself is **read, never managed**
+       by Terraform: destroying it would change its nameservers and break the domain
+- [ ] 6. Drill: `destroy` the whole dev stack, `apply` it back from nothing,
+       twice, no manual steps. Time it.
+
+Done when: `infra/dev` goes from nothing to running and back with one command
+each, repeatably; CI pushes images to ECR with no stored keys; a budget alarm
+emails you before costs surprise you.
+
+Design rules:
+- **Destroyable by design.** Everything deployable must survive repeated
+  destroy/recreate (disaster recovery, upgrades, and €0 between sessions):
+  `force_destroy`/`force_delete` on buckets and ECR, `skip_final_snapshot` on
+  RDS in dev, nothing created by clicking. Only `infra/bootstrap` is long-lived,
+  because it holds the state of everything else.
+- **Stacks split by lifecycle**: bootstrap (rarely changes) vs dev (destroyed often).
+- **Remote state in S3 with S3-native locking** (`use_lockfile`, Terraform 1.10+);
+  no DynamoDB table (that locking method is deprecated).
+- **No NAT gateway** (~€35/month just for existing). Private subnets get no
+  internet access; AWS services are reached through VPC endpoints when needed.
+- **OIDC, not access keys**, for CI → AWS.
+- Reused from devopsscripts: `common_tags` (Project/Environment/ManagedBy),
+  `${project}-${environment}-<thing>` names, saved-plan scripts
+  (`plan -out` → `apply tfplan`), per-environment `.tfvars`.

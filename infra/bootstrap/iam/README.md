@@ -1,0 +1,53 @@
+# Permissions of the Terraform user (`DevOpsAdmin`)
+
+The one piece of IAM that Terraform can't create for itself: the permissions of
+the user that runs Terraform. Applied **by hand, as root**, in the console.
+Everything else IAM-related is in Terraform.
+
+Attached to `DevOpsAdmin`:
+
+| Policy | Type | Gives |
+|---|---|---|
+| `PowerUserAccess` | AWS managed | Every service **except** IAM, Organizations, account settings (plus creating service-linked roles) |
+| `IAMReadOnlyAccess` | AWS managed | Reading IAM (Terraform reads before it changes) |
+| `TerraformCaller-Pingboard` | customer managed, [this JSON](TerraformCaller-Pingboard.json) | Writing IAM, but only for `pingboard-*` |
+
+No inline policies, no groups. Description used in the console (`:` and `*` aren't
+allowed there): "Terraform user - IAM only for pingboard-+, roles capped by
+PowerUserAccess boundary".
+
+## Check it
+
+    bash infra/bootstrap/iam/check-permissions.sh
+
+Read-only: IAM's policy simulator evaluates the user's real policies against
+made-up requests (escalation attempts must be denied, what Terraform needs must
+be allowed). Rerun it after every permission change.
+
+**Lesson from the first run:** permissions **add up** across *all* of a user's
+policies: attached, inline (embedded in the user, not listed among attached
+policies) and via groups. An Allow anywhere is enough; only an explicit Deny
+overrides it. A careful new policy changed nothing while an old inline policy
+still allowed `iam:CreateRole` + `iam:AttachRolePolicy` on `*`. Audit everything
+the user has, not just what you add, and test the result instead of reading it.
+
+## How `TerraformCaller-Pingboard` works
+
+- **ManagePingboardRolesOnlyWithBoundary**: create roles named `pingboard-*`
+  and change their policies, **only if** the role has the permissions boundary
+  `PowerUserAccess`. A boundary is a ceiling: a role can never do more than its
+  boundary allows, whatever policies are attached to it.
+  Without it, this user could create `pingboard-x` with `AdministratorAccess`,
+  assume it and become admin (privilege escalation). With it, any such role is
+  capped at PowerUser, i.e. no more than this user already has.
+  Terraform must set `permissions_boundary` on every role, or AWS says AccessDenied.
+- **ManagePingboardRolesOther**: delete/update/tag those roles, and `PassRole`
+  (hand a role to a service, e.g. "this Lambda runs as `pingboard-checker`").
+- **ManagePingboardPolicies**: our own policies, named `pingboard-*`.
+- **ManageGitHubOidcProvider**: the trust link between GitHub Actions and AWS.
+- **NeverEditThisPolicy**: an explicit Deny (always beats Allow): this user can't
+  rewrite its own permissions. The policy name deliberately does **not** start
+  with `pingboard-`, so the statement above doesn't cover it either.
+
+Grows by phase (e.g. instance profiles for the EC2 box in Phase 6). Each change:
+edit this JSON in a PR, then paste it as a new policy version as root.
