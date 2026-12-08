@@ -1,0 +1,15 @@
+# Override file for the smoke test (scripts/smoke-test.sh), used on top of docker-compose.yml:
+#   docker compose -f docker-compose.yml -f docker-compose.smoke.yml ...
+# Removes every published port, so the smoke stack can run next to your normal
+# stack on the same machine (no "port already in use"). The test talks to the
+# services from inside the Compose network instead.
+# `!reset` (Compose 2.24+) clears a list inherited from the main file.
+services:
+  postgres:
+    ports: !reset []
+  api:
+    ports: !reset []
+  queue:
+    ports: !reset []
+  dashboard:
+    ports: !reset []
