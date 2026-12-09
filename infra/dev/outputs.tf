@@ -12,3 +12,28 @@ output "private_subnet_ids" {
   description = "Private subnets (no internet route), one per AZ."
   value       = aws_subnet.private[*].id
 }
+
+output "db_address" {
+  description = "Database hostname (only resolvable to a private IP: reachable inside the VPC only)."
+  value       = aws_db_instance.main.address
+}
+
+output "db_port" {
+  description = "Database port."
+  value       = aws_db_instance.main.port
+}
+
+output "db_name" {
+  description = "Database name."
+  value       = aws_db_instance.main.db_name
+}
+
+output "db_master_secret_arn" {
+  description = "Secrets Manager secret holding the master username + password."
+  value       = aws_db_instance.main.master_user_secret[0].secret_arn
+}
+
+output "db_clients_security_group_id" {
+  description = "Attach this security group to anything that must reach the database."
+  value       = aws_security_group.db_clients.id
+}

@@ -27,3 +27,35 @@ variable "az_count" {
   type        = number
   default     = 2
 }
+
+# --- Database (database.tf) ---
+
+variable "db_engine_version" {
+  description = "Postgres major version (same as Compose). RDS picks the newest minor."
+  type        = string
+  default     = "18"
+}
+
+variable "db_instance_class" {
+  description = "Instance size. db.t4g.micro: 2 vCPU (burstable, ARM), 1 GB RAM, ~$0.017/hour."
+  type        = string
+  default     = "db.t4g.micro"
+}
+
+variable "db_allocated_storage" {
+  description = "Disk size in GB (gp3; 20 is the minimum)."
+  type        = number
+  default     = 20
+}
+
+variable "db_name" {
+  description = "Database created at startup."
+  type        = string
+  default     = "pingboard"
+}
+
+variable "db_username" {
+  description = "Master user name (its password lives in Secrets Manager)."
+  type        = string
+  default     = "pingboard"
+}
