@@ -313,7 +313,7 @@ Plan:
 - [x] 2. `infra/dev` + network: VPC across 2 AZs, public + private subnets,
        default security group locked down (the others arrive with the steps
        that use them), **no NAT gateway**. First destroy → apply drill. Cost: €0
-- [ ] 3. ECR repos (api, jobs) + CI pushes images on merge to `main` via OIDC:
+- [x] 3. ECR repos (api, jobs) + CI pushes images on merge to `main` via OIDC:
        an IAM role only this repo's `main` branch can assume, allowed to push to
        those 2 repos only. No AWS keys stored in GitHub. Cost: ~€0.03/month
 - [ ] 4. RDS Postgres in the private subnets (db.t4g.micro, single-AZ, password
@@ -340,7 +340,8 @@ Design rules:
   `force_destroy`/`force_delete` on buckets and ECR, `skip_final_snapshot` on
   RDS in dev, nothing created by clicking. Only `infra/bootstrap` is long-lived,
   because it holds the state of everything else.
-- **Stacks split by lifecycle**: bootstrap (rarely changes) vs dev (destroyed often).
+- **Stacks split by lifecycle**: bootstrap (rarely changes), shared (always on
+  but destroyable: ECR + CI role, needed by every environment), dev (destroyed often).
 - **Remote state in S3 with S3-native locking** (`use_lockfile`, Terraform 1.10+);
   no DynamoDB table (that locking method is deprecated).
 - **No NAT gateway** (~€35/month just for existing). Private subnets get no
@@ -413,3 +414,43 @@ Design rules:
   `plan` shows no changes afterwards. Terraform destroys in reverse dependency
   order (associations → subnets/route tables → IGW → VPC), in parallel where it can.
 - Tip: VPC console → Your VPCs → Resource map draws the subnets and routes.
+
+### Step 3 — ECR + CI image push via OIDC: `infra/shared` (2026-12-09)
+- New stack `infra/shared` (state key `shared/terraform.tfstate`, 6 resources,
+  ~€0.03/month): images must outlive `dev` (destroyed after every session) and
+  will serve staging/prod later, so they get their own lifecycle.
+- ECR repos `pingboard-api`, `pingboard-jobs` (one `for_each`):
+  - **immutable tags**: a tag can never be overwritten, so `<sha>` always means
+    the same bytes;
+  - basic scan on push (AWS's, on top of Trivy in CI);
+  - `force_delete = true` (destroyable even with images inside);
+  - lifecycle policy: untagged images gone after 1 day, newest 20 kept.
+- IAM role `pingboard-ci-ecr-push` (PowerUserAccess as boundary, 1 h sessions):
+  - **trust policy** (who may assume it): GitHub's OIDC provider, `aud` =
+    `sts.amazonaws.com`, `sub` = this repo's `main` branch, exact match;
+  - **permissions** (what it may do): `ecr:GetAuthorizationToken` (account-wide
+    by design) + push/read layer actions on the 2 repo ARNs only.
+- CI build job: `id-token: write`; after build + scan, on push to `main` only,
+  `configure-aws-credentials` (OIDC) → `scripts/publish-docker.sh` (tags with the
+  full SHA, skips tags already in ECR so re-runs don't fail on immutability).
+  Build once, push what was scanned. On PRs both steps show as skipped
+  (`gh run view --job <id>` lists steps).
+- Verified: ECR holds a tag from the VM (`0223cc9`) and the full SHAs of the
+  two merge commits, pushed by CI with no stored AWS keys.
+
+Lessons:
+- **Role ARN as a secret, not a variable**: Actions logs of a public repo are
+  public, and only secrets are masked. With `mask-aws-account-id: true` the push
+  log shows `***.dkr.ecr...`.
+- **Provenance attestation**: Docker 29 (containerd image store) attaches one by
+  default, turning each image into an *index* + 2 untagged manifests. The
+  "untagged after 1 day" rule could delete the real image under the tag.
+  `docker build --provenance=false` → one plain manifest per tag.
+- **GitHub's immutable OIDC subject**: newer repos send
+  `repo:owner@<id>/repo@<id>:ref:...`, not `repo:owner/repo:ref:...`, so the
+  first push failed with `Not authorized to perform sts:AssumeRoleWithWebIdentity`.
+  The numeric IDs survive renames, so a re-registered name can't match the trust
+  policy. Look it up: `gh api repos/OWNER/REPO/actions/oidc/customization/sub`.
+  Debug rule: compare the token's `sub`/`aud` with the trust policy.
+- **Snap aws CLI**: it has a private `/tmp`; `> /tmp/file` fails with "Bad file
+  descriptor". Capture output in `$(...)` instead.
