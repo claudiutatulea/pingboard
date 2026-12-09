@@ -66,10 +66,15 @@ services:
     environment:
       API_URL: ${API_URL}
       SQS_QUEUE_URL: ${SQS_QUEUE_URL}
-      AWS_ENDPOINT_URL_SQS: ${AWS_ENDPOINT_URL_SQS}
-      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION}
-      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
-      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+      # Fixed facts of the LOCAL stack, so they live here and not in .env (where they
+      # leaked into VS Code terminals and overrode real AWS credentials):
+      # boto3 reads AWS_ENDPOINT_URL_SQS automatically and talks to ElasticMQ instead
+      # of AWS (on AWS we don't set it, and the same code uses real SQS). ElasticMQ
+      # ignores credentials, but boto3 refuses to run without some: dummies.
+      AWS_ENDPOINT_URL_SQS: http://queue:9324
+      AWS_DEFAULT_REGION: eu-central-1
+      AWS_ACCESS_KEY_ID: local
+      AWS_SECRET_ACCESS_KEY: local
       CHECK_INTERVAL_SECONDS: ${CHECK_INTERVAL_SECONDS}
       CHECK_TIMEOUT_SECONDS: ${CHECK_TIMEOUT_SECONDS}
       # Note: no DATABASE_URL. The checker never talks to Postgres.
@@ -90,10 +95,11 @@ services:
       # Built from POSTGRES_* (see the api service for why).
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       SQS_QUEUE_URL: ${SQS_QUEUE_URL}
-      AWS_ENDPOINT_URL_SQS: ${AWS_ENDPOINT_URL_SQS}
-      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION}
-      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
-      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+      # ElasticMQ settings: see the checker.
+      AWS_ENDPOINT_URL_SQS: http://queue:9324
+      AWS_DEFAULT_REGION: eu-central-1
+      AWS_ACCESS_KEY_ID: local
+      AWS_SECRET_ACCESS_KEY: local
       # Note: no API_URL and no check settings: the worker only needs DB + queue.
     # The worker notices a stop request only after its current 10s long-poll
     # returns, so allow 15s before Docker force-kills it (default is 10s).
