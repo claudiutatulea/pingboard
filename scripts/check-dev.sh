@@ -6,7 +6,7 @@
 #   bash scripts/check-dev.sh
 set -uo pipefail # no -e: run every check, report all failures at the end
 
-cd "$(git rev-parse --show-toplevel)"
+cd "$(git rev-parse --show-toplevel)" || exit 1
 
 failures=0
 pass() { echo "  ok    $1"; }
