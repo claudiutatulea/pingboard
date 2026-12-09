@@ -12,7 +12,7 @@
         "iam:PutRolePolicy",
         "iam:DeleteRolePolicy"
       ],
-      "Resource": "arn:aws:iam::278522729533:role/pingboard-*",
+      "Resource": "arn:aws:iam::${ACCOUNT_ID}:role/pingboard-*",
       "Condition": {
         "StringEquals": {
           "iam:PermissionsBoundary": "arn:aws:iam::aws:policy/PowerUserAccess"
@@ -31,7 +31,7 @@
         "iam:UntagRole",
         "iam:PassRole"
       ],
-      "Resource": "arn:aws:iam::278522729533:role/pingboard-*"
+      "Resource": "arn:aws:iam::${ACCOUNT_ID}:role/pingboard-*"
     },
     {
       "Sid": "ManagePingboardPolicies",
@@ -45,7 +45,7 @@
         "iam:TagPolicy",
         "iam:UntagPolicy"
       ],
-      "Resource": "arn:aws:iam::278522729533:policy/pingboard-*"
+      "Resource": "arn:aws:iam::${ACCOUNT_ID}:policy/pingboard-*"
     },
     {
       "Sid": "ManageGitHubOidcProvider",
@@ -59,7 +59,7 @@
         "iam:TagOpenIDConnectProvider",
         "iam:UntagOpenIDConnectProvider"
       ],
-      "Resource": "arn:aws:iam::278522729533:oidc-provider/token.actions.githubusercontent.com"
+      "Resource": "arn:aws:iam::${ACCOUNT_ID}:oidc-provider/token.actions.githubusercontent.com"
     },
     {
       "Sid": "NeverEditThisPolicy",
@@ -70,7 +70,7 @@
         "iam:SetDefaultPolicyVersion",
         "iam:DeletePolicy"
       ],
-      "Resource": "arn:aws:iam::278522729533:policy/TerraformCaller-Pingboard"
+      "Resource": "arn:aws:iam::${ACCOUNT_ID}:policy/TerraformCaller-Pingboard"
     }
   ]
 }

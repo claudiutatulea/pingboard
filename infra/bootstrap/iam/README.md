@@ -16,6 +16,18 @@ No inline policies, no groups. Description used in the console (`:` and `*` aren
 allowed there): "Terraform user - IAM only for pingboard-+, roles capped by
 PowerUserAccess boundary".
 
+## Applying a change (as root, in the console)
+
+The JSON holds `${ACCOUNT_ID}` instead of the real account ID (the repo is public).
+Render it, then paste the output as a new policy version
+(IAM → Policies → TerraformCaller-Pingboard → Edit → JSON):
+
+    ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text) \
+      envsubst '${ACCOUNT_ID}' < infra/bootstrap/iam/TerraformCaller-Pingboard.json
+
+`envsubst` replaces `${VAR}` with the variable's value; the `'${ACCOUNT_ID}'`
+argument limits it to that one variable.
+
 ## Check it
 
     bash infra/bootstrap/iam/check-permissions.sh

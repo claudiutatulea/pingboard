@@ -1,0 +1,6 @@
+# Copy to terraform.tfvars (gitignored) and fill in. Terraform reads
+# terraform.tfvars automatically. Values here stay off the public repo.
+budget_email = "you@example.com"
+
+# Optional overrides (defaults in variables.tf):
+# budget_limit_usd = 10

@@ -304,9 +304,9 @@ and security fixes immediately. Cost: €0.
 ## Phase 3 — Terraform: AWS foundations
 
 Plan:
-- [ ] 0. Prerequisites (you, in the AWS console, €0): permissions for the
+- [x] 0. Prerequisites (you, in the AWS console, €0): permissions for the
        Terraform user, region choice, check billing alerts reach your email
-- [ ] 1. `infra/bootstrap`: S3 state bucket (versioned, encrypted, no public
+- [x] 1. `infra/bootstrap`: S3 state bucket (versioned, encrypted, no public
        access, S3-native locking), AWS Budget alarm, GitHub OIDC provider.
        Long-lived: the only stack not destroyed routinely. Terraform fmt/validate
        added to `scripts/lint.sh`. Cost: < €0.10/month
@@ -348,3 +348,53 @@ Design rules:
 - Reused from devopsscripts: `common_tags` (Project/Environment/ManagedBy),
   `${project}-${environment}-<thing>` names, saved-plan scripts
   (`plan -out` → `apply tfplan`), per-environment `.tfvars`.
+
+### Step 0 — Prerequisites: permissions for the Terraform user (2026-12-08)
+- Region: eu-west-1 (as in devopsscripts); CLI default set to it.
+- `DevOpsAdmin` now has exactly: `PowerUserAccess` (everything except IAM /
+  Organizations / account), `IAMReadOnlyAccess`, and `TerraformCaller-Pingboard`
+  (IAM writes only for `pingboard-*` roles/policies + the GitHub OIDC provider),
+  applied by hand as root. See `infra/bootstrap/iam/README.md`.
+- **Permissions boundary**: a `pingboard-*` role can only be created with the
+  boundary `PowerUserAccess`, a ceiling no attached policy can exceed. Closes the
+  classic escalation (create a role with AdministratorAccess, assume it).
+- Findings: the old `LambdaTerraformLearningDeploy` policy and an **inline**
+  policy `RoleRelatedPermissions` (CreateRole + AttachRolePolicy on `*`) each let
+  DevOpsAdmin become admin. Both removed, plus redundant EC2/VPC/ELB/Route 53
+  policies. Lesson: permissions add up across attached, inline and group
+  policies; an Allow anywhere wins unless explicitly denied. Audit all of it.
+- `infra/bootstrap/iam/check-permissions.sh`: IAM policy simulator (read-only),
+  10 escalation attempts must be denied, 7 Terraform needs allowed. All pass.
+- Root: MFA on, no access keys. Billing access for IAM users activated.
+- Gotcha: VS Code terminals inherited stale `AWS_ACCESS_KEY_ID`/`SECRET` env vars
+  (InvalidClientTokenId); env vars beat `~/.aws/credentials`. `unset` fixed it.
+- The AWS account ID landed in the public repo with PR #11 (it's in ARNs). Not a
+  secret, history left as is; from now on it's never written to the repo
+  (`${ACCOUNT_ID}` placeholder + envsubst, `aws_caller_identity` in Terraform).
+- Domain: Route 53 zone `sodeep.link` (from devopsscripts) is live; added step 5b.
+
+### Step 1 — Bootstrap stack: state bucket, budget, OIDC (2026-12-09)
+- `infra/bootstrap` (9 resources, < €0.01/month): S3 bucket
+  `pingboard-tfstate-<random>` (versioned, SSE-S3, public access blocked,
+  HTTPS-only policy, old versions expire after 90 days, `prevent_destroy`),
+  budget `pingboard-monthly` ($10, emails at 50% / 100% actual and 100%
+  forecast), GitHub Actions OIDC provider (no thumbprint needed anymore).
+- Bootstrap chicken-and-egg: first apply with local state, then `backend.tf`
+  (bucket name written out: backend blocks can't use variables) +
+  `terraform init -migrate-state`. S3-native locking (`use_lockfile`), no DynamoDB.
+- Workflow from devopsscripts: `plan -out=tfplan`, review, `apply tfplan`.
+- Provider `default_tags` replace devopsscripts' `common_tags` + `merge()`.
+- Bucket name: random suffix (`random_id`) for global uniqueness, instead of the
+  account ID. Email for the budget in gitignored `terraform.tfvars`.
+- `scripts/lint.sh`: `terraform fmt -check` + `validate` (in Docker, on a copy,
+  `-backend=false`) for every stack; shellcheck now covers every tracked `.sh`
+  (it only did `scripts/*.sh`, so `check-permissions.sh` wasn't linted).
+- Gotcha #3 of env-var precedence: VS Code's Python extension
+  (`python.terminal.useEnvFile`) loaded `.env` into every terminal, including
+  the dummy `AWS_ACCESS_KEY_ID=local` for ElasticMQ → Terraform got
+  InvalidClientTokenId (and `AWS_DEFAULT_REGION` would have pointed the CLI at
+  Frankfurt). Fix: those 4 fixed local values moved from `.env` into
+  `docker-compose.yml`; `.env` holds no `AWS_*` anymore. Rule: nothing naming a
+  cloud identity in files that tools load automatically.
+- S3 lifecycle configuration took 56 s to apply: normal (eventual consistency;
+  the provider waits until it can read the setting back).

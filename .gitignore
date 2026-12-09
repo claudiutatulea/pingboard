@@ -24,6 +24,8 @@ htmlcov/
 tfplan
 crash.log
 *.tfvars.json
+# Local values (e.g. your email): only the .example is committed.
+terraform.tfvars
 
 # --- Editors / OS ---
 .vscode/settings.json
