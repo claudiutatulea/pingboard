@@ -59,3 +59,17 @@ variable "db_username" {
   type        = string
   default     = "pingboard"
 }
+
+# --- Custom domain (domain.tf) ---
+
+variable "dns_zone_name" {
+  description = "Existing Route 53 hosted zone. Read only: never created or destroyed here."
+  type        = string
+  default     = "sodeep.link"
+}
+
+variable "dashboard_domain" {
+  description = "Hostname the dashboard is served on (inside dns_zone_name)."
+  type        = string
+  default     = "pingboard.sodeep.link"
+}
