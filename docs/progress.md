@@ -310,8 +310,9 @@ Plan:
        access, S3-native locking), AWS Budget alarm, GitHub OIDC provider.
        Long-lived: the only stack not destroyed routinely. Terraform fmt/validate
        added to `scripts/lint.sh`. Cost: < €0.10/month
-- [ ] 2. `infra/dev` + network: VPC across 2 AZs, public + private subnets,
-       security groups, **no NAT gateway**. First destroy → apply drill. Cost: €0
+- [x] 2. `infra/dev` + network: VPC across 2 AZs, public + private subnets,
+       default security group locked down (the others arrive with the steps
+       that use them), **no NAT gateway**. First destroy → apply drill. Cost: €0
 - [ ] 3. ECR repos (api, jobs) + CI pushes images on merge to `main` via OIDC:
        an IAM role only this repo's `main` branch can assume, allowed to push to
        those 2 repos only. No AWS keys stored in GitHub. Cost: ~€0.03/month
@@ -398,3 +399,17 @@ Design rules:
   cloud identity in files that tools load automatically.
 - S3 lifecycle configuration took 56 s to apply: normal (eventual consistency;
   the provider waits until it can read the setting back).
+
+### Step 2 — Network: `infra/dev` (2026-12-09)
+- `infra/dev` (13 resources, €0): VPC `10.20.0.0/16`; in eu-west-1a/b a public
+  (`10.20.0.0/24`, `10.20.1.0/24`) and a private (`10.20.10.0/24`,
+  `10.20.11.0/24`) subnet, computed with `cidrsubnet()`; internet gateway; public
+  route table (`0.0.0.0/0` → IGW) and private one (local VPC route only: that's
+  what makes a subnet private); default security group adopted and emptied.
+- No NAT gateway, no automatic public IPs (`map_public_ip_on_launch = false`).
+- State: same bucket, key `dev/terraform.tfstate`. Destroying dev never touches
+  the bucket or bootstrap's state.
+- **First drill**: apply → destroy (13 destroyed in 13 s) → apply. New VPC ID,
+  `plan` shows no changes afterwards. Terraform destroys in reverse dependency
+  order (associations → subnets/route tables → IGW → VPC), in parallel where it can.
+- Tip: VPC console → Your VPCs → Resource map draws the subnets and routes.
