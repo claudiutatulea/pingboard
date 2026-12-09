@@ -9,7 +9,7 @@ on:
     branches: [main] # after merging: proves main itself is green
 
 # The GITHUB_TOKEN every run gets: allow only reading the code (least privilege).
-# Jobs that need more (e.g. pushing images in Phase 3) will ask for it explicitly.
+# Jobs that need more ask for it explicitly (build: id-token, to log in to AWS).
 permissions:
   contents: read
 
@@ -77,6 +77,13 @@ jobs:
     name: Build image (${{ matrix.component }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Job-level permissions replace the top-level ones for this job.
+    permissions:
+      contents: read
+      # Lets the job ask GitHub for an OIDC token, which AWS trades for temporary
+      # credentials. Granted on PRs too, but AWS only accepts tokens from main
+      # (trust policy in infra/shared/ci-role.tf), and the push steps only run there.
+      id-token: write
     # Matrix: this job is defined once and runs once per value, in parallel.
     strategy:
       fail-fast: false # if one image fails, still finish the other (more info per run)
@@ -95,6 +102,28 @@ jobs:
       # (The job keeps its name "Build image (...)": the ruleset requires checks
       # by exact name, and renaming the job would block every PR.)
       - run: bash scripts/scan-docker.sh
+        env:
+          COMPONENTS: ${{ matrix.component }}
+          IMAGE_TAG: ${{ github.sha }}
+
+      # --- Only after a merge to main: push the image that was just built AND
+      # scanned (build once: what's in ECR is exactly what passed the checks). ---
+      - name: AWS credentials via OIDC (no stored keys)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          # A repository SECRET (Settings → Secrets and variables → Actions). The ARN
+          # isn't sensitive, but it contains the account ID, and this repo's logs
+          # are public: secrets are masked as *** in logs, variables are not.
+          role-to-assume: ${{ secrets.AWS_CI_ROLE_ARN }}
+          aws-region: eu-west-1
+          # Also mask the account ID in everything printed afterwards (e.g. the
+          # registry address in docker push output).
+          mask-aws-account-id: true
+
+      - name: Push image to ECR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: bash scripts/publish-docker.sh
         env:
           COMPONENTS: ${{ matrix.component }}
           IMAGE_TAG: ${{ github.sha }}
