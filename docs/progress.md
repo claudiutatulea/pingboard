@@ -321,7 +321,7 @@ Plan:
        protection in dev). Cost: ~€0.02/hour while it exists → destroy after sessions
 - [x] 5. Frontend: private S3 bucket + CloudFront (Origin Access Control), the
        dashboard uploaded. `/api` stays unwired until Phase 4. Cost: €0 (free tier)
-- [ ] 5b. Custom domain: the dashboard at `pingboard.sodeep.link` (existing
+- [x] 5b. Custom domain: the dashboard at `pingboard.sodeep.link` (existing
        Route 53 zone from devopsscripts). ACM certificate in **us-east-1**
        (CloudFront only takes certificates from there), validated by DNS records,
        plus an alias record → CloudFront. Cost: €0 (public ACM certs are free; the
@@ -503,3 +503,26 @@ Lessons:
 - Why 403 and not 404 for `/api/status`: CloudFront has `s3:GetObject` but not
   `s3:ListBucket`, so S3 won't reveal whether a missing file exists. Phase 4 adds
   a CloudFront `/api/*` route to the API.
+
+### Step 5b — Custom domain: https://pingboard.sodeep.link (`infra/dev/domain.tf`, 2026-12-09)
+- 5 resources + 2 in-place changes, €0 extra (public ACM certificates are free,
+  alias queries to CloudFront are free; the zone already existed):
+  - **Zone read, never managed**: `data "aws_route53_zone"`. Destroying it
+    would change its nameservers and break the domain.
+  - **ACM certificate in us-east-1** (CloudFront only takes certificates from
+    there): a second provider configuration, `provider "aws" { alias =
+    "us_east_1" }`, used only where a resource says `provider = aws.us_east_1`.
+  - **DNS validation**: ACM asks for a CNAME proving we control the domain;
+    Terraform creates it, and `aws_acm_certificate_validation` (no AWS object)
+    waits until the certificate is ISSUED. The record stays for auto-renewals.
+  - **Distribution**: `aliases = [pingboard.sodeep.link]`, our certificate,
+    `sni-only` (free; dedicated IPs would be $600/month), minimum TLS
+    `TLSv1.2_2021` (was `TLSv1`).
+  - **Alias records** `A` + `AAAA` → CloudFront (like a CNAME, but answered by
+    Route 53 itself, free, follows CloudFront's IPs).
+- Hostname is a variable (`dashboard_domain`): staging/prod get their own in Phase 7.
+- Verified: `dig` returns CloudFront IPv4 + IPv6 addresses; HTTPS 200; HTTP → 301;
+  certificate `CN=pingboard.sodeep.link`, issuer Amazon, valid until 2027-06;
+  `plan` shows no changes after apply.
+- Cache states seen: `Miss` (fetched from S3), `Hit` (served from the edge),
+  `RefreshHit` (copy older than max-age=60, S3 said "unchanged" → reused).

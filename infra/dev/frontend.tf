@@ -133,8 +133,10 @@ resource "aws_cloudfront_distribution" "dashboard" {
   comment             = "${local.name} dashboard"
   enabled             = true
   default_root_object = "index.html" # what "/" serves
-  is_ipv6_enabled     = true
-  http_version        = "http2and3"
+  # Extra hostnames this distribution answers to (needs a matching certificate).
+  aliases         = [var.dashboard_domain]
+  is_ipv6_enabled = true
+  http_version    = "http2and3"
   # Edges in Europe + North America only: the cheapest class, and where we are.
   price_class = "PriceClass_100"
 
@@ -162,10 +164,15 @@ resource "aws_cloudfront_distribution" "dashboard" {
     }
   }
 
-  # HTTPS with CloudFront's own certificate for *.cloudfront.net.
-  # Step 5b swaps in our certificate for pingboard.sodeep.link.
+  # HTTPS with our ACM certificate (domain.tf). Using the validation resource's
+  # ARN (not the certificate's) makes Terraform wait until it is ISSUED.
   viewer_certificate {
-    cloudfront_default_certificate = true
+    acm_certificate_arn = aws_acm_certificate_validation.dashboard.certificate_arn
+    # SNI: the browser says which hostname it wants during the TLS handshake,
+    # so edges can share IPs. Free; the alternative (dedicated IPs) is $600/month.
+    ssl_support_method = "sni-only"
+    # Oldest TLS version / ciphers accepted: TLS 1.2+, modern ciphers only.
+    minimum_protocol_version = "TLSv1.2_2021"
   }
 
   tags = { Name = "${local.name}-dashboard" }

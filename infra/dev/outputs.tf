@@ -39,7 +39,12 @@ output "db_clients_security_group_id" {
 }
 
 output "dashboard_url" {
-  description = "The dashboard, served by CloudFront over HTTPS."
+  description = "The dashboard on our domain (HTTPS, ACM certificate)."
+  value       = "https://${var.dashboard_domain}/"
+}
+
+output "dashboard_cloudfront_url" {
+  description = "The same dashboard on CloudFront's own name."
   value       = "https://${aws_cloudfront_distribution.dashboard.domain_name}/"
 }
 
