@@ -319,7 +319,7 @@ Plan:
 - [x] 4. RDS Postgres in the private subnets (db.t4g.micro, single-AZ, password
        managed by RDS in Secrets Manager, no final snapshot, no deletion
        protection in dev). Cost: ~€0.02/hour while it exists → destroy after sessions
-- [ ] 5. Frontend: private S3 bucket + CloudFront (Origin Access Control), the
+- [x] 5. Frontend: private S3 bucket + CloudFront (Origin Access Control), the
        dashboard uploaded. `/api` stays unwired until Phase 4. Cost: €0 (free tier)
 - [ ] 5b. Custom domain: the dashboard at `pingboard.sodeep.link` (existing
        Route 53 zone from devopsscripts). ACM certificate in **us-east-1**
@@ -480,3 +480,26 @@ Lessons:
 - Not yet done: an actual connection. Without NAT, nothing in the private subnets
   can reach Secrets Manager or install `psql` yet; the first real connection
   comes from a pod in Phase 4.
+
+### Step 5 — Dashboard on S3 + CloudFront: `infra/dev/frontend.tf` (2026-12-09)
+- 9 resources (€0: CloudFront's free tier covers 1 TB + 10M requests/month):
+  - **Private bucket** `pingboard-dev-dashboard-<random>`: encrypted, public
+    access blocked, TLS-only, `force_destroy`.
+  - **OAC (Origin Access Control)**: CloudFront signs its requests to S3; the
+    bucket policy allows `s3:GetObject` to `cloudfront.amazonaws.com` only when
+    `AWS:SourceArn` is our distribution (otherwise anyone's distribution could
+    read it).
+  - **Distribution**: HTTPS on `*.cloudfront.net` (HTTP → 301), `index.html` as
+    root object, AWS-managed CachingOptimized + SecurityHeadersPolicy (HSTS,
+    X-Frame-Options, ...), PriceClass_100 (EU + North America edges).
+  - **Upload by Terraform** (`aws_s3_object`, re-uploaded when its MD5 changes),
+    so `apply` alone recreates the site. `Cache-Control: max-age=60`: new
+    versions are live within a minute, no invalidations. CI takes over in Phase 7.
+- `scripts/lint.sh`: `terraform validate` now sees the whole repo read-only
+  (stacks may read files outside `infra/`), without copying `.terraform/`.
+- Verified: CloudFront `200` with security headers, `x-cache` Miss → Hit; the
+  bucket URL directly → `403`; the page loads in the browser and shows "Can't
+  reach the API: API answered 403".
+- Why 403 and not 404 for `/api/status`: CloudFront has `s3:GetObject` but not
+  `s3:ListBucket`, so S3 won't reveal whether a missing file exists. Phase 4 adds
+  a CloudFront `/api/*` route to the API.

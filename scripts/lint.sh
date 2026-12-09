@@ -39,13 +39,18 @@ docker run --rm -v "$PWD:/repo:ro" -w /repo "$TERRAFORM_IMAGE" fmt -check -diff 
 
 echo "==> [lint] terraform validate (syntax, types, references; no AWS access needed)"
 # Each directory with a versions.tf is a stack. validate needs `init` (downloads
-# providers), which writes files: so it runs on a copy inside the container, and
-# -backend=false skips the S3 state (no credentials in CI for this).
+# providers), which writes files: so it runs on a writable copy of infra/ inside
+# the container, and -backend=false skips the S3 state (no credentials in CI).
+# The rest of the repo is linked in read-only, because stacks may read files
+# from it (e.g. infra/dev uploads ../../dashboard/index.html).
 for stack in $(git ls-files 'infra/*versions.tf' | xargs -n1 dirname); do
   echo "  --> $stack"
-  docker run --rm -v "$PWD/$stack:/src:ro" --entrypoint sh "$TERRAFORM_IMAGE" -c \
-    'cp -r /src /tmp/stack && cd /tmp/stack && rm -rf .terraform &&
-     terraform init -backend=false -input=false >/dev/null && terraform validate'
+  docker run --rm -v "$PWD:/repo:ro" --entrypoint sh "$TERRAFORM_IMAGE" -c \
+    'mkdir /tmp/w && for f in /repo/*; do ln -s "$f" /tmp/w/; done &&
+     rm /tmp/w/infra && tar -C /repo -cf - --exclude=.terraform --exclude=tfplan infra | tar -C /tmp/w -xf - &&
+     cd "/tmp/w/$1" &&
+     terraform init -backend=false -input=false >/dev/null && terraform validate' \
+    sh "$stack"
 done
 
 echo "==> [lint] Done."
