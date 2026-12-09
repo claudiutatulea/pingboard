@@ -316,7 +316,7 @@ Plan:
 - [x] 3. ECR repos (api, jobs) + CI pushes images on merge to `main` via OIDC:
        an IAM role only this repo's `main` branch can assume, allowed to push to
        those 2 repos only. No AWS keys stored in GitHub. Cost: ~€0.03/month
-- [ ] 4. RDS Postgres in the private subnets (db.t4g.micro, single-AZ, password
+- [x] 4. RDS Postgres in the private subnets (db.t4g.micro, single-AZ, password
        managed by RDS in Secrets Manager, no final snapshot, no deletion
        protection in dev). Cost: ~€0.02/hour while it exists → destroy after sessions
 - [ ] 5. Frontend: private S3 bucket + CloudFront (Origin Access Control), the
@@ -454,3 +454,29 @@ Lessons:
   Debug rule: compare the token's `sub`/`aud` with the trust policy.
 - **Snap aws CLI**: it has a private `/tmp`; `> /tmp/file` fails with "Bad file
   descriptor". Capture output in `$(...)` instead.
+
+### Step 4 — RDS Postgres: `infra/dev/database.tf` (2026-12-09)
+- 6 resources in the dev stack (~$0.017/hour for the instance + a few cents of
+  storage/secret while it exists, €0 once destroyed):
+  - **DB subnet group**: the 2 private subnets (RDS requires 2 AZs even for one
+    instance).
+  - **Security groups by reference**: `pingboard-dev-db` allows 5432 only from
+    members of `pingboard-dev-db-clients` (the "badge"), no IP ranges. Phase 4's
+    pods get the badge. The db group has no outbound rules: security groups are
+    stateful, replies always pass.
+  - **DB instance** `pingboard-dev-db`: Postgres 18 (major pinned, minors
+    auto-applied), db.t4g.micro, 20 GB gp3, encrypted, `publicly_accessible =
+    false`, single-AZ. TLS forced by the default parameter group.
+  - **Password**: `manage_master_user_password` → RDS generates it, stores and
+    rotates it in Secrets Manager (owned by RDS, deleted with the instance). Never
+    in code, state or terminal.
+- Destroyable in dev: no backups, `skip_final_snapshot`, no deletion protection,
+  `apply_immediately`. Prod will flip these.
+- Verified: `available`, not public, encrypted; the hostname resolves to a
+  10.20.x private IP and port 5432 is unreachable from the VM. Then `destroy`:
+  no VPC, security groups, RDS secret or snapshot left behind.
+- First RDS in the account: AWS created the service-linked role
+  `AWSServiceRoleForRDS` (used by RDS itself; stays, free).
+- Not yet done: an actual connection. Without NAT, nothing in the private subnets
+  can reach Secrets Manager or install `psql` yet; the first real connection
+  comes from a pod in Phase 4.
