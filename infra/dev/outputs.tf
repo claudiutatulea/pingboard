@@ -37,3 +37,18 @@ output "db_clients_security_group_id" {
   description = "Attach this security group to anything that must reach the database."
   value       = aws_security_group.db_clients.id
 }
+
+output "dashboard_url" {
+  description = "The dashboard, served by CloudFront over HTTPS."
+  value       = "https://${aws_cloudfront_distribution.dashboard.domain_name}/"
+}
+
+output "dashboard_bucket" {
+  description = "Private bucket holding the dashboard files (not reachable directly)."
+  value       = aws_s3_bucket.dashboard.bucket
+}
+
+output "dashboard_distribution_id" {
+  description = "CloudFront distribution ID (for cache invalidations)."
+  value       = aws_cloudfront_distribution.dashboard.id
+}
