@@ -40,13 +40,14 @@ data "aws_iam_policy_document" "ci_trust" {
     }
 
     # "...to a workflow running on THIS repo's main branch." The token's subject
-    # ("sub") says where the workflow runs. PRs ("repo:...:pull_request"), other
+    # ("sub") says where the workflow runs; see var.github_oidc_sub_prefix for
+    # its exact format. PRs ("repo:...:pull_request"), other
     # branches and other repos get a different sub, and AWS refuses them.
     # StringEquals, not StringLike with wildcards: exact match, nothing guessable.
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repository}:ref:refs/heads/main"]
+      values   = ["${var.github_oidc_sub_prefix}:ref:refs/heads/main"]
     }
   }
 }
