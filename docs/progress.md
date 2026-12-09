@@ -327,7 +327,7 @@ Plan:
        plus an alias record → CloudFront. Cost: €0 (public ACM certs are free; the
        zone already costs $0.50/month). The zone itself is **read, never managed**
        by Terraform: destroying it would change its nameservers and break the domain
-- [ ] 6. Drill: `destroy` the whole dev stack, `apply` it back from nothing,
+- [x] 6. Drill: `destroy` the whole dev stack, `apply` it back from nothing,
        twice, no manual steps. Time it.
 
 Done when: `infra/dev` goes from nothing to running and back with one command
@@ -526,3 +526,54 @@ Lessons:
   `plan` shows no changes after apply.
 - Cache states seen: `Miss` (fetched from S3), `Hit` (served from the edge),
   `RefreshHit` (copy older than max-age=60, S3 said "unchanged" → reused).
+
+### Step 6 — Drill: destroy → apply → check, twice (2026-12-09)
+- New `scripts/check-dev.sh` (read-only, ~20 s): 9 checks of everything verified
+  by hand in steps 2–5b: `plan` shows no changes; RDS available / not public /
+  encrypted; 5432 unreachable from outside; CloudFront 200; bucket direct 403;
+  DNS record, HTTPS 200, HTTP 301 and certificate CN on the custom domain.
+- Drill commands (saved plans, so no `yes` prompt distorts the timings):
+  `time (terraform plan -destroy -out=tfplan && terraform apply tfplan)`, then the
+  same without `-destroy`, then `check-dev.sh`.
+- Both rounds: 9/9 checks passed after each rebuild, no manual steps. Then a
+  final destroy; afterwards nothing left (state empty; no VPC, RDS, RDS secret,
+  distribution, certificate or bucket; the zone back to NS + SOA only).
+- Timings (32 resources each way):
+
+  | | Round 1 | Round 2 | Final |
+  |---|---|---|---|
+  | Destroy | 4 min 35 s | 5 min 02 s | 6 min 07 s |
+  | Apply | 5 min 10 s | 5 min 10 s | – |
+  | Checks | 9/9 | 9/9 | – |
+
+  The slow parts: RDS (~1 min 51 s to delete, ~4 min 57 s to create) and
+  CloudFront (3.5–4.5 min to delete: disable, wait for every edge, delete;
+  ~2 min 55 s to create). Each Route 53 change ~30–47 s (Terraform waits until
+  all AWS nameservers have it). Destroy time varies with CloudFront; apply is
+  steady because RDS is the critical path.
+
+  Everything else takes seconds; Terraform runs independent resources in
+  parallel and orders the rest by their references (the certificate waits for
+  its DNS record, CloudFront for the certificate, the alias records for CloudFront).
+- New each round: VPC/subnet/SG IDs, bucket suffix, distribution, certificate.
+  Same each round: names, the DNS validation record (deterministic per domain +
+  account), and the domain.
+- **DNS negative caching**: after the rebuild the browser said "site can't be
+  reached" while `check-dev.sh` passed. The local resolver had cached NXDOMAIN
+  (looked up during the gap) for up to 15 min: the zone's SOA sets negative
+  caching to min(SOA TTL 900 s, minimum field 86400 s). Authoritative servers and
+  1.1.1.1/8.8.8.8 already answered. Fix: `resolvectl flush-caches` (+ the
+  browser's own DNS cache) or wait. Lesson for prod (Phase 7): don't destroy a
+  live domain's records routinely; keep the public name in a stack that isn't.
+
+## Phase 3 — Review
+- Stacks by lifecycle: `bootstrap` (permanent: state bucket, budget, OIDC
+  provider), `shared` (always on: ECR, CI push role), `dev` (32 resources,
+  ~5 min up / ~5–6 min down, ~$0.02/hour while up, €0 when down).
+- IAM: Terraform user limited by TerraformCaller-Pingboard + permissions
+  boundary; CI uses OIDC (no keys) with a role only `main` can assume and that
+  can only push to 2 repos.
+- Network least privilege: private subnets without NAT, database reachable only
+  from the `db-clients` security group, bucket readable only by our distribution.
+- Carried into Phase 4: the API on EKS, a CloudFront `/api/*` route to it, and
+  the first real database connection (pods get the `db-clients` group).
