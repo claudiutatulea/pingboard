@@ -582,7 +582,7 @@ Lessons:
 
 Plan:
 Part A — kind on the VM (€0):
-- [ ] 0. Tools: `kubectl`, `kind`, `helm` (pinned versions). First cluster;
+- [x] 0. Tools: `kubectl`, `kind`, `helm` (pinned versions). First cluster;
        explore nodes, namespaces, system pods.
 - [ ] 1. Data services as Kubernetes objects: Postgres as a StatefulSet with a
        PersistentVolumeClaim, ElasticMQ, a Service each, settings in a ConfigMap
@@ -631,3 +631,15 @@ Design rules / decisions:
 - **Budget raised to $25/month** (alerts at $12.50 actual, $25 actual/forecast):
   EKS sessions are ~$0.25/hour, but a forgotten cluster costs ~$180/month.
 
+### Step 0 — Tools + first kind cluster (2026-12-10)
+- `scripts/install-k8s-tools.sh`: kubectl v1.37.4, kind v0.33.0, helm v4.3.3 into
+  `~/.local/bin` (no sudo), each checked against its published SHA-256.
+- `k8s/kind-cluster.yaml`: 1 control plane + 2 workers, Kubernetes 1.37 (same
+  as EKS's default), node image pinned by digest.
+- Explored: nodes are Docker containers (172.19.0.x on Docker's "kind" network),
+  pods get 10.244.x.x from the pod network (CNI: kindnet; on EKS the VPC CNI
+  gives pods real VPC IPs). Three origins of pods, visible in their names: static
+  pods (control plane, `-<node>` suffix), DaemonSets (one per node: kube-proxy,
+  kindnet), Deployment → ReplicaSet → pods (coredns-<template hash>-<random>).
+- Self-healing: deleted both coredns pods, new ones appeared (desired 2, actual 0).
+- Drill: `kind delete cluster` 1 s, `kind create cluster` 23 s.
