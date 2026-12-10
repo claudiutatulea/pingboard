@@ -577,3 +577,57 @@ Lessons:
   from the `db-clients` security group, bucket readable only by our distribution.
 - Carried into Phase 4: the API on EKS, a CloudFront `/api/*` route to it, and
   the first real database connection (pods get the `db-clients` group).
+
+## Phase 4 — Kubernetes: kind locally, then EKS
+
+Plan:
+Part A — kind on the VM (€0):
+- [ ] 0. Tools: `kubectl`, `kind`, `helm` (pinned versions). First cluster;
+       explore nodes, namespaces, system pods.
+- [ ] 1. Data services as Kubernetes objects: Postgres as a StatefulSet with a
+       PersistentVolumeClaim, ElasticMQ, a Service each, settings in a ConfigMap
+       and Secret. Plain YAML, one object at a time.
+- [ ] 2. The app: Deployments for api, worker (×3), checker, dashboard, target;
+       images loaded into kind; liveness/readiness probes, resource requests/limits,
+       non-root security context. Done when the Phase 1 test passes inside
+       Kubernetes (add URL → results; target scaled to 0 → ALERT), and a killed pod
+       is replaced.
+- [ ] 3. Helm chart `charts/pingboard` + `values-kind.yaml`; `helm upgrade
+       --install` / `helm rollback`. Lint: `helm lint` + kubeconform. CI: kind smoke test.
+
+Part B — EKS (paid: ~$0.25/hour while up, destroyed after every session):
+- [ ] 4. EKS cluster in `infra/dev`: control plane, managed node group
+       (2 × t3.medium, **public subnets, no inbound from the internet**), add-ons,
+       access entries for `kubectl`. Cluster + node IAM roles, each policy explained.
+- [ ] 5. App on EKS with `values-eks.yaml`: images from ECR, RDS with its
+       password synced from Secrets Manager by External Secrets Operator, real SQS
+       queue (+ dead-letter queue) from Terraform. AWS access via EKS Pod Identity,
+       one least-privilege role per component. First real database connection.
+- [ ] 6. Public entry: AWS Load Balancer Controller (Ingress → ALB), CloudFront
+       `/api/*` → ALB. The dashboard at pingboard.sodeep.link works end to end.
+- [ ] 7. Autoscaling: KEDA scales workers on SQS queue depth (1 → 5); flood the
+       queue and watch.
+- [ ] 8. Drill: destroy → apply the whole dev stack incl. EKS + one deploy script;
+       `check-dev.sh` extended. Time it.
+
+Out of scope: Lambda checkers (Phase 5; the checker stays a pod until then),
+node autoscaling (Karpenter), service mesh, automatic deploys (Phase 7).
+
+Done when: the same chart runs on kind and EKS; on EKS the dashboard works end
+to end on the custom domain with RDS + SQS, workers autoscale on queue depth,
+and the whole thing goes up and down with one command each.
+
+Design rules / decisions:
+- **Terraform builds AWS, Helm installs into the cluster.** No Terraform Helm
+  provider (avoids a provider chicken-and-egg between cluster and its contents).
+- **One chart, two values files** (kind, EKS): the same manifests everywhere.
+- **Destroy order**: the ALB is created by a controller inside the cluster, so
+  Terraform doesn't know it. Uninstall the app before `terraform destroy`, or an
+  orphaned ALB blocks deleting the VPC. The teardown script does this.
+- **Nodes in public subnets (option A)** for dev: no inbound rules, outbound
+  internet for the checker and public images, no NAT ($0.048/hour + $0.048/GB).
+  Private nodes behind NAT (option B) is the production pattern: revisit for
+  staging/prod in Phase 7 (one variable: which subnets the node group uses).
+- **Budget raised to $25/month** (alerts at $12.50 actual, $25 actual/forecast):
+  EKS sessions are ~$0.25/hour, but a forgotten cluster costs ~$180/month.
+
