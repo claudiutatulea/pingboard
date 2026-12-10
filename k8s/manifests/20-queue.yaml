@@ -1,0 +1,87 @@
+# ElasticMQ (SQS-compatible) as a Deployment + Service. Kind only: on EKS the
+# queue is real SQS. It keeps messages in memory, so it needs no disk.
+#
+# Its config file comes from the ConfigMap "elasticmq-config", generated from
+# the same queue/elasticmq.conf Compose uses (one source of truth):
+#   kubectl -n pingboard create configmap elasticmq-config \
+#     --from-file=elasticmq.conf=queue/elasticmq.conf --dry-run=client -o yaml | kubectl apply -f -
+
+# A normal Service: a stable virtual IP + DNS name "queue" that load-balances
+# to the matching pods. Same name as in Compose, so the queue URL
+# http://queue:9324/... works unchanged.
+apiVersion: v1
+kind: Service
+metadata:
+  name: queue
+  namespace: pingboard
+  labels:
+    app.kubernetes.io/name: queue
+spec:
+  selector:
+    app.kubernetes.io/name: queue
+  ports:
+    - name: sqs
+      port: 9324
+      targetPort: sqs # the container port named "sqs"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: queue
+  namespace: pingboard
+  labels:
+    app.kubernetes.io/name: queue
+spec:
+  replicas: 1 # in-memory queue: two copies would be two different queues
+  # Recreate: stop the old pod before starting the new one on updates (the
+  # default, RollingUpdate, briefly runs both, which a queue must not do).
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: queue
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: queue
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001 # the image defaults to root; it needs no privileges
+        runAsGroup: 10001
+      containers:
+        - name: elasticmq
+          image: softwaremill/elasticmq-native:1.7.1
+          ports:
+            - name: sqs
+              containerPort: 9324
+          volumeMounts:
+            # The ConfigMap's key "elasticmq.conf" appears as this file.
+            - name: config
+              mountPath: /opt/elasticmq.conf
+              subPath: elasticmq.conf
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /?Action=ListQueues
+              port: sqs
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /?Action=ListQueues
+              port: sqs
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+      volumes:
+        - name: config
+          configMap:
+            name: elasticmq-config

@@ -1,0 +1,100 @@
+# Postgres as a StatefulSet: like a Deployment, but for pods with an identity
+# and their own disk. Pods are named postgres-0, postgres-1, ... (not random),
+# and postgres-0 always gets the same volume back, even on another node.
+# (Kind only: on EKS the database is RDS.)
+#
+# Credentials come from the Secret "postgres", created from .env (not in git):
+#   kubectl -n pingboard create secret generic postgres --from-env-file=<(grep '^POSTGRES_' .env)
+
+# The Service gives the pods a stable DNS name. "Headless" (clusterIP: None) =
+# no virtual IP in front: "postgres" resolves straight to the pod's IP, and
+# each pod also gets its own name (postgres-0.postgres). StatefulSets need one.
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: pingboard
+  labels:
+    app.kubernetes.io/name: postgres
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: postgres # traffic goes to pods with this label
+  ports:
+    - name: postgres
+      port: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: pingboard
+  labels:
+    app.kubernetes.io/name: postgres
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: postgres # which pods this StatefulSet owns
+  template: # the pod blueprint
+    metadata:
+      labels:
+        app.kubernetes.io/name: postgres
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70 # "postgres" in the alpine image
+        runAsGroup: 70
+        fsGroup: 70 # volumes are made writable for this group
+      containers:
+        - name: postgres
+          image: postgres:18-alpine
+          ports:
+            - name: postgres
+              containerPort: 5432
+          # Every key of the Secret becomes an environment variable
+          # (POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB), like .env in Compose.
+          envFrom:
+            - secretRef:
+                name: postgres
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql # as in Compose (Postgres 18+ layout)
+          # Readiness: "may I send traffic?" Until it passes, the Service skips
+          # this pod. (Compose's healthcheck + depends_on did this job.)
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"']
+            periodSeconds: 5
+          # Liveness: "is it stuck?" If it fails 6 times in a row, the kubelet
+          # restarts the container. Generous, so a slow start isn't a "crash".
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"']
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            failureThreshold: 6
+          # requests: reserved for the pod; the scheduler only places it on a
+          # node with this much unreserved. limits: the ceiling; above the memory
+          # limit the container is killed (OOMKilled), CPU is just throttled.
+          resources:
+            requests:
+              cpu: 100m # 0.1 CPU
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+  # One PersistentVolumeClaim per pod ("data-postgres-0"): a request for a
+  # 1 GiB disk. The StorageClass decides what that is: on kind a folder inside
+  # the node container, on EKS an EBS volume. The claim outlives the pod:
+  # delete the pod and the new one gets the same data back.
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"] # one node at a time
+        resources:
+          requests:
+            storage: 1Gi

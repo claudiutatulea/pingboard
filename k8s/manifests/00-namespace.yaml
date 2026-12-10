@@ -1,0 +1,6 @@
+# A namespace: a folder for objects. Everything of Pingboard lives in
+# "pingboard"; `kubectl delete namespace pingboard` removes it all at once.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: pingboard
