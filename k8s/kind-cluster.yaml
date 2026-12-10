@@ -1,0 +1,23 @@
+# The local Kubernetes cluster: kind runs each "node" as a Docker container.
+#
+#   kind create cluster --config k8s/kind-cluster.yaml
+#   kind delete cluster --name pingboard
+#
+# Destroyable by design, like infra/dev: nothing in it is precious; everything
+# that runs in it comes from files in this repo.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: pingboard
+nodes:
+  # The control plane: the cluster's brain (API server, scheduler, controllers,
+  # etcd = the database of the desired state). On EKS, AWS runs this part.
+  - role: control-plane
+    # Pinned image = pinned Kubernetes version (1.37, same as EKS later). The
+    # digest (sha256) makes it exact: the tag could be re-pushed, the digest can't.
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+  # Two workers: where our pods run. Two, so we can watch Kubernetes spread
+  # pods across nodes and move them when a node goes away (EKS: 2 nodes too).
+  - role: worker
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+  - role: worker
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
