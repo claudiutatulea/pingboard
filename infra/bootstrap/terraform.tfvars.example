@@ -3,4 +3,4 @@
 budget_email = "you@example.com"
 
 # Optional overrides (defaults in variables.tf):
-# budget_limit_usd = 10
+# budget_limit_usd = 25

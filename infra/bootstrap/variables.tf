@@ -13,7 +13,7 @@ variable "aws_region" {
 variable "budget_limit_usd" {
   description = "Monthly cost budget in USD (the account's billing currency). Alerts at 50% and 100%."
   type        = number
-  default     = 10
+  default     = 25
 }
 
 variable "budget_email" {
