@@ -1,0 +1,104 @@
+# checker and worker: the same image (pingboard-jobs), different commands,
+# as in Compose. Neither serves HTTP, so no Service and no HTTP probes: if the
+# process exits, Kubernetes restarts it; that is their health check.
+
+# The checker: exactly 1 (two would check every URL twice).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: checker
+  namespace: pingboard
+  labels:
+    app.kubernetes.io/name: checker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: checker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: checker
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+      containers:
+        - name: checker
+          image: pingboard-jobs:kind
+          imagePullPolicy: Never
+          # The image's default command is the checker: nothing to override.
+          # Only what it needs: settings + queue access. No database.
+          envFrom:
+            - configMapRef:
+                name: pingboard-config
+            - configMapRef:
+                name: aws-local
+          resources:
+            requests:
+              cpu: 20m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+---
+# The worker: 3 copies sharing the queue (Compose: --scale worker=3).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  namespace: pingboard
+  labels:
+    app.kubernetes.io/name: worker
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: worker
+    spec:
+      # On stop, Kubernetes sends SIGTERM, waits this long, then SIGKILL.
+      # The worker finishes its current 10 s long-poll first (Compose: 15 s).
+      terminationGracePeriodSeconds: 15
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+      containers:
+        - name: worker
+          image: pingboard-jobs:kind
+          imagePullPolicy: Never
+          command: ["python", "-m", "app.worker"]
+          # Database + queue. No API_URL, no check settings.
+          envFrom:
+            - secretRef:
+                name: postgres
+            - configMapRef:
+                name: aws-local
+          env:
+            - name: SQS_QUEUE_URL
+              valueFrom:
+                configMapKeyRef: # just this one key of the ConfigMap
+                  name: pingboard-config
+                  key: SQS_QUEUE_URL
+            - name: DATABASE_URL
+              value: postgresql://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@postgres:5432/$(POSTGRES_DB)
+          resources:
+            requests:
+              cpu: 20m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

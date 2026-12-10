@@ -1,0 +1,84 @@
+# The API: a Deployment (interchangeable pods) behind a Service named "api".
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  namespace: pingboard
+  labels:
+    app.kubernetes.io/name: api
+spec:
+  selector:
+    app.kubernetes.io/name: api
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: pingboard
+  labels:
+    app.kubernetes.io/name: api
+spec:
+  # 1 for now: the API creates the tables at startup (schema.sql), and two
+  # pods doing that at the same moment can collide. Scaling it is for later.
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: api
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001 # appuser from the Dockerfile
+        runAsGroup: 10001
+      containers:
+        - name: api
+          # Loaded into kind by scripts/kind-deploy.sh, never pulled from a
+          # registry (Never = fail loudly if it isn't there). Fixed tag "kind"
+          # for now; step 3 (Helm) switches to git-SHA tags like CI uses.
+          image: pingboard-api:kind
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8000
+          # POSTGRES_USER/PASSWORD/DB from the Secret, then DATABASE_URL built
+          # from them: $(VAR) is expanded by Kubernetes from variables defined
+          # earlier for this container (like Compose's ${VAR}).
+          envFrom:
+            - secretRef:
+                name: postgres
+          env:
+            - name: DATABASE_URL
+              value: postgresql://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@postgres:5432/$(POSTGRES_DB)
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          # Hardening: the container can't gain privileges, has no Linux
+          # capabilities, and can't write to its own filesystem (an attacker
+          # who gets in can't drop files; the app writes nothing anyway).
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
