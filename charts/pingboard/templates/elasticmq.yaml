@@ -1,11 +1,20 @@
-# ElasticMQ (SQS-compatible) as a Deployment + Service. Kind only: on EKS the
+{{- if .Values.elasticmq.enabled }}
+# ElasticMQ (SQS-compatible) as a Deployment + Service. kind only: on EKS the
 # queue is real SQS. It keeps messages in memory, so it needs no disk.
 #
-# Its config file comes from the ConfigMap "elasticmq-config", generated from
-# the same queue/elasticmq.conf Compose uses (one source of truth):
-#   kubectl -n pingboard create configmap elasticmq-config \
-#     --from-file=elasticmq.conf=queue/elasticmq.conf --dry-run=client -o yaml | kubectl apply -f -
-
+# Its config file is the content of queue/elasticmq.conf, passed in by the
+# deploy script (--set-file elasticmq.config=...): one source of truth with Compose.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: elasticmq-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pingboard.labels" (dict "name" "queue" "root" $) | nindent 4 }}
+data:
+  elasticmq.conf: |
+    {{- required "elasticmq.config is required (--set-file elasticmq.config=queue/elasticmq.conf)" .Values.elasticmq.config | nindent 4 }}
+---
 # A normal Service: a stable virtual IP + DNS name "queue" that load-balances
 # to the matching pods. Same name as in Compose, so the queue URL
 # http://queue:9324/... works unchanged.
@@ -13,12 +22,12 @@ apiVersion: v1
 kind: Service
 metadata:
   name: queue
-  namespace: pingboard
+  namespace: {{ .Release.Namespace }}
   labels:
-    app.kubernetes.io/name: queue
+    {{- include "pingboard.labels" (dict "name" "queue" "root" $) | nindent 4 }}
 spec:
   selector:
-    app.kubernetes.io/name: queue
+    {{- include "pingboard.selectorLabels" (dict "name" "queue" "root" $) | nindent 4 }}
   ports:
     - name: sqs
       port: 9324
@@ -28,9 +37,9 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: queue
-  namespace: pingboard
+  namespace: {{ .Release.Namespace }}
   labels:
-    app.kubernetes.io/name: queue
+    {{- include "pingboard.labels" (dict "name" "queue" "root" $) | nindent 4 }}
 spec:
   replicas: 1 # in-memory queue: two copies would be two different queues
   # Recreate: stop the old pod before starting the new one on updates (the
@@ -39,11 +48,16 @@ spec:
     type: Recreate
   selector:
     matchLabels:
-      app.kubernetes.io/name: queue
+      {{- include "pingboard.selectorLabels" (dict "name" "queue" "root" $) | nindent 6 }}
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: queue
+        {{- include "pingboard.labels" (dict "name" "queue" "root" $) | nindent 8 }}
+      annotations:
+        # A file mounted with subPath never sees ConfigMap updates. This hash
+        # of the config changes when the config does, which changes the pod
+        # template, which makes Kubernetes roll out new pods. (Standard Helm trick.)
+        checksum/config: {{ .Values.elasticmq.config | sha256sum }}
     spec:
       securityContext:
         runAsNonRoot: true
@@ -51,7 +65,7 @@ spec:
         runAsGroup: 10001
       containers:
         - name: elasticmq
-          image: softwaremill/elasticmq-native:1.7.1
+          image: {{ .Values.elasticmq.image }}
           ports:
             - name: sqs
               containerPort: 9324
@@ -74,14 +88,11 @@ spec:
             periodSeconds: 10
             failureThreshold: 6
           resources:
-            requests:
-              cpu: 50m
-              memory: 64Mi
-            limits:
-              memory: 128Mi
+            {{- toYaml .Values.elasticmq.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
       volumes:
         - name: config
           configMap:
             name: elasticmq-config
+{{- end }}

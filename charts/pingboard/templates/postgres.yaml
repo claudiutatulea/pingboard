@@ -1,10 +1,11 @@
+{{- if .Values.postgres.enabled }}
 # Postgres as a StatefulSet: like a Deployment, but for pods with an identity
 # and their own disk. Pods are named postgres-0, postgres-1, ... (not random),
 # and postgres-0 always gets the same volume back, even on another node.
-# (Kind only: on EKS the database is RDS.)
+# (kind only: on EKS the database is RDS.)
 #
-# Credentials come from the Secret "postgres", created from .env (not in git):
-#   kubectl -n pingboard create secret generic postgres --from-env-file=<(grep '^POSTGRES_' .env)
+# Credentials come from the Secret named in database.secretName (not part of
+# the chart; see values.yaml).
 
 # The Service gives the pods a stable DNS name. "Headless" (clusterIP: None) =
 # no virtual IP in front: "postgres" resolves straight to the pod's IP, and
@@ -13,13 +14,13 @@ apiVersion: v1
 kind: Service
 metadata:
   name: postgres
-  namespace: pingboard
+  namespace: {{ .Release.Namespace }}
   labels:
-    app.kubernetes.io/name: postgres
+    {{- include "pingboard.labels" (dict "name" "postgres" "root" $) | nindent 4 }}
 spec:
   clusterIP: None
   selector:
-    app.kubernetes.io/name: postgres # traffic goes to pods with this label
+    {{- include "pingboard.selectorLabels" (dict "name" "postgres" "root" $) | nindent 4 }}
   ports:
     - name: postgres
       port: 5432
@@ -28,19 +29,19 @@ apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: postgres
-  namespace: pingboard
+  namespace: {{ .Release.Namespace }}
   labels:
-    app.kubernetes.io/name: postgres
+    {{- include "pingboard.labels" (dict "name" "postgres" "root" $) | nindent 4 }}
 spec:
   serviceName: postgres
   replicas: 1
   selector:
     matchLabels:
-      app.kubernetes.io/name: postgres # which pods this StatefulSet owns
+      {{- include "pingboard.selectorLabels" (dict "name" "postgres" "root" $) | nindent 6 }}
   template: # the pod blueprint
     metadata:
       labels:
-        app.kubernetes.io/name: postgres
+        {{- include "pingboard.labels" (dict "name" "postgres" "root" $) | nindent 8 }}
     spec:
       securityContext:
         runAsNonRoot: true
@@ -49,7 +50,7 @@ spec:
         fsGroup: 70 # volumes are made writable for this group
       containers:
         - name: postgres
-          image: postgres:18-alpine
+          image: {{ .Values.postgres.image }}
           ports:
             - name: postgres
               containerPort: 5432
@@ -57,7 +58,7 @@ spec:
           # (POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB), like .env in Compose.
           envFrom:
             - secretRef:
-                name: postgres
+                name: {{ .Values.database.secretName }}
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql # as in Compose (Postgres 18+ layout)
@@ -79,17 +80,13 @@ spec:
           # node with this much unreserved. limits: the ceiling; above the memory
           # limit the container is killed (OOMKilled), CPU is just throttled.
           resources:
-            requests:
-              cpu: 100m # 0.1 CPU
-              memory: 256Mi
-            limits:
-              memory: 512Mi
+            {{- toYaml .Values.postgres.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
   # One PersistentVolumeClaim per pod ("data-postgres-0"): a request for a
-  # 1 GiB disk. The StorageClass decides what that is: on kind a folder inside
-  # the node container, on EKS an EBS volume. The claim outlives the pod:
-  # delete the pod and the new one gets the same data back.
+  # disk. The StorageClass decides what that is: on kind a folder inside the
+  # node container. The claim outlives the pod, AND the Helm release:
+  # `helm uninstall` keeps it (data safety); delete it by hand to start fresh.
   volumeClaimTemplates:
     - metadata:
         name: data
@@ -97,4 +94,5 @@ spec:
         accessModes: ["ReadWriteOnce"] # one node at a time
         resources:
           requests:
-            storage: 1Gi
+            storage: {{ .Values.postgres.storage }}
+{{- end }}

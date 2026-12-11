@@ -584,16 +584,19 @@ Plan:
 Part A — kind on the VM (€0):
 - [x] 0. Tools: `kubectl`, `kind`, `helm` (pinned versions). First cluster;
        explore nodes, namespaces, system pods.
-- [ ] 1. Data services as Kubernetes objects: Postgres as a StatefulSet with a
+- [x] 1. Data services as Kubernetes objects: Postgres as a StatefulSet with a
        PersistentVolumeClaim, ElasticMQ, a Service each, settings in a ConfigMap
        and Secret. Plain YAML, one object at a time.
-- [ ] 2. The app: Deployments for api, worker (×3), checker, dashboard, target;
+- [x] 2. The app: Deployments for api, worker (×3), checker, dashboard, target;
        images loaded into kind; liveness/readiness probes, resource requests/limits,
        non-root security context. Done when the Phase 1 test passes inside
        Kubernetes (add URL → results; target scaled to 0 → ALERT), and a killed pod
        is replaced.
 - [ ] 3. Helm chart `charts/pingboard` + `values-kind.yaml`; `helm upgrade
        --install` / `helm rollback`. Lint: `helm lint` + kubeconform. CI: kind smoke test.
+  - [x] 3a. The chart replaces the plain manifests; `kind-deploy.sh` uses Helm
+  - [ ] 3b. `helm lint` + kubeconform in `scripts/lint.sh`
+  - [ ] 3c. CI job: kind cluster + chart + the Phase 1 test
 
 Part B — EKS (paid: ~$0.25/hour while up, destroyed after every session):
 - [ ] 4. EKS cluster in `infra/dev`: control plane, managed node group
@@ -643,3 +646,76 @@ Design rules / decisions:
   kindnet), Deployment → ReplicaSet → pods (coredns-<template hash>-<random>).
 - Self-healing: deleted both coredns pods, new ones appeared (desired 2, actual 0).
 - Drill: `kind delete cluster` 1 s, `kind create cluster` 23 s.
+
+### Step 1 — Postgres + ElasticMQ as Kubernetes objects (2026-12-10)
+- Plain YAML in `k8s/manifests/`, one object at a time (replaced by the Helm
+  chart in step 3; git history keeps them).
+- Namespace `pingboard`: one "folder" for everything; deleting it removes it all.
+- Postgres as a **StatefulSet**: stable pod name (`postgres-0`) and its own disk
+  through a `volumeClaimTemplate` → PVC `data-postgres-0` (kind's StorageClass
+  `standard` = a folder in the node container; EBS on EKS). Verified: data
+  survived deleting the pod. Headless Service (`clusterIP: None`) = DNS name
+  `postgres` resolves straight to the pod.
+- ElasticMQ as a Deployment (strategy `Recreate`: two in-memory queues must
+  never run side by side) + Service `queue`. Its config is a ConfigMap generated
+  from the same `queue/elasticmq.conf` Compose uses, mounted with `subPath`.
+- Credentials: Secret `postgres` created from `.env` by command
+  (`--dry-run=client -o yaml | kubectl apply -f -` = create or update), never in git.
+- Probes: readiness ("send traffic?", replaces Compose's `depends_on`) and
+  liveness ("stuck? restart it"). Requests (reserved, used for scheduling) and
+  memory limits (above = OOMKilled). Non-root `securityContext` everywhere.
+- Gotcha: `kubectl get -w` watches one resource type only (`pods,svc -w` fails).
+
+### Step 2 — The app on kind (2026-12-11)
+- Deployments: api, checker (×1), worker (×3), dashboard (nginx ×2), target;
+  a Service for each one that serves HTTP. Same names as in Compose, so URLs
+  like `http://api:8000` and `http://queue:9324` work unchanged.
+- Settings: ConfigMap `pingboard-config` + `aws-local` (ElasticMQ endpoint and
+  dummy keys; kind only, Pod Identity replaces it on EKS). Each pod gets only
+  what it needs: the checker has no database credentials, the worker takes a
+  single key with `configMapKeyRef`.
+- `DATABASE_URL` built by Kubernetes from the Secret: `$(POSTGRES_USER)` expansion.
+- Hardening: `runAsNonRoot`, `readOnlyRootFilesystem` (nginx gets an `emptyDir`
+  for `/tmp`), all capabilities dropped. Worker: `terminationGracePeriodSeconds: 15`.
+- Images: `kind load docker-image` copies them into the nodes;
+  `imagePullPolicy: Never` fails loudly instead of searching Docker Hub.
+- `scripts/kind-deploy.sh`: Secret + ConfigMaps from files, build, load, apply, wait.
+  Weakness: fixed tag `kind` = no change seen = needed `rollout restart` (fixed in step 3).
+- No `depends_on` in Kubernetes: everything starts at once; the checker's first
+  round got "Connection refused" from the API and simply retried. Apps must
+  tolerate dependencies being briefly unavailable.
+- Verified (Phase 1 test inside Kubernetes): URL added in the dashboard
+  (`kubectl port-forward svc/dashboard 8082:8080`) → UP; `scale deployment target
+  --replicas=0` → DOWN + one ALERT; deleted workers replaced in seconds; the
+  cluster came back by itself after a VM reboot.
+- Gotchas: a typo in a label selector (`app.kubernets.io/...`) isn't an error, it
+  just matches nothing (with `-w`, silently). `kubectl get pods --show-labels` helps.
+
+### Step 3a — Helm chart (2026-12-11)
+- `charts/pingboard`: the step 1-2 manifests as **templates** (`{{ ... }}` filled
+  in from values). `values.yaml` = defaults (AWS-shaped: external DB and queue,
+  kind-only parts off); `values-kind.yaml` switches on postgres, elasticmq,
+  aws-local, dashboard, target and sets `pullPolicy: Never`. Order of priority:
+  `values.yaml` < `-f values-kind.yaml` < `--set`.
+- One **release** (`pingboard`) per namespace; Helm stores each revision, so
+  `helm history` / `helm rollback <rev>` work. A rollback is a new revision.
+- `_helpers.tpl`: shared snippets (labels, image name, hardening, DATABASE_URL).
+  Recommended labels `app.kubernetes.io/*`; selectors use only labels that
+  never change (selectors are immutable).
+- Image tag = git SHA (`-dirty-<time>` suffix for uncommitted changes): new
+  code = new tag = Kubernetes rolls out by itself. No more `rollout restart`.
+- `checksum/config` annotations: a hash of a ConfigMap in the pod template, so
+  a settings/file change also rolls out new pods (env vars are read at start,
+  and `subPath` mounts never see ConfigMap updates).
+- Files (dashboard page, nginx.conf, elasticmq.conf, target page) passed with
+  `--set-file`: still one source of truth with Compose.
+- Not in the chart: the namespace and the Secret (created by the script). The
+  chart never holds secrets: values end up in Helm's release history.
+- `helm uninstall` keeps the Postgres PVC (data safety); deleting the namespace removes it.
+- `required` makes a missing image tag / queue URL a clear error. Image values
+  are `quote`d (an empty tag rendered `pingboard-api:` = broken YAML).
+- Verified in a throwaway namespace (`NAMESPACE=pingboard-test`): install 41 s,
+  all pods ready first time, URL → UP, target to 0 → ALERT; upgrade
+  (`worker.replicas=2`) → rollback to 1 → 3 workers again.
+- Migrating the existing namespace: Helm won't adopt objects it didn't create,
+  and selectors gained a label: `kubectl delete namespace pingboard` first.

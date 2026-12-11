@@ -1,0 +1,9 @@
+Pingboard {{ .Values.image.tag }} is deployed in namespace "{{ .Release.Namespace }}" (revision {{ .Release.Revision }}).
+
+  kubectl -n {{ .Release.Namespace }} get pods
+  helm -n {{ .Release.Namespace }} history {{ .Release.Name }}
+{{- if .Values.dashboard.enabled }}
+
+Dashboard (leave running, then open http://<VM IP>:8082):
+  kubectl -n {{ .Release.Namespace }} port-forward svc/dashboard 8082:8080 --address 0.0.0.0
+{{- end }}

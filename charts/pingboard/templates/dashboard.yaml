@@ -1,0 +1,98 @@
+{{- if .Values.dashboard.enabled }}
+# The dashboard: nginx serving index.html and forwarding /api/ to the "api"
+# Service. Both files are passed in by the deploy script with --set-file from
+# dashboard/ (one source of truth with Compose). kind only: on AWS the page is
+# on S3 + CloudFront.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dashboard-files
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pingboard.labels" (dict "name" "dashboard" "root" $) | nindent 4 }}
+data:
+  index.html: |
+    {{- required "dashboard.indexHtml is required (--set-file)" .Values.dashboard.indexHtml | nindent 4 }}
+  nginx.conf: |
+    {{- required "dashboard.nginxConf is required (--set-file)" .Values.dashboard.nginxConf | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dashboard
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pingboard.labels" (dict "name" "dashboard" "root" $) | nindent 4 }}
+spec:
+  selector:
+    {{- include "pingboard.selectorLabels" (dict "name" "dashboard" "root" $) | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dashboard
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pingboard.labels" (dict "name" "dashboard" "root" $) | nindent 4 }}
+spec:
+  replicas: {{ .Values.dashboard.replicas }} # stateless: the Service spreads requests
+  selector:
+    matchLabels:
+      {{- include "pingboard.selectorLabels" (dict "name" "dashboard" "root" $) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "pingboard.labels" (dict "name" "dashboard" "root" $) | nindent 8 }}
+      annotations:
+        # subPath mounts never see ConfigMap updates: new files = new hash =
+        # new pods. (This replaces kind-deploy.sh's `rollout restart`.)
+        checksum/files: {{ print .Values.dashboard.indexHtml .Values.dashboard.nginxConf | sha256sum }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101 # nginx in the unprivileged image
+        runAsGroup: 101
+      containers:
+        - name: nginx
+          image: {{ .Values.dashboard.image }}
+          ports:
+            - name: http
+              containerPort: 8080
+          volumeMounts:
+            - name: files
+              mountPath: /usr/share/nginx/html/index.html
+              subPath: index.html
+              readOnly: true
+            - name: files
+              mountPath: /etc/nginx/conf.d/default.conf
+              subPath: nginx.conf
+              readOnly: true
+            # nginx needs one writable place (pid file, temp files); the rest
+            # of its filesystem is read-only.
+            - name: tmp
+              mountPath: /tmp
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.dashboard.resources | nindent 12 }}
+          securityContext:
+            {{- include "pingboard.containerSecurity" . | nindent 12 }}
+      volumes:
+        - name: files
+          configMap:
+            name: dashboard-files
+        - name: tmp
+          emptyDir: {} # an empty scratch folder that lives as long as the pod
+{{- end }}

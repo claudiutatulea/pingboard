@@ -1,0 +1,68 @@
+# The API: a Deployment (interchangeable pods) behind a Service named "api".
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pingboard.labels" (dict "name" "api" "root" $) | nindent 4 }}
+spec:
+  selector:
+    {{- include "pingboard.selectorLabels" (dict "name" "api" "root" $) | nindent 4 }}
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pingboard.labels" (dict "name" "api" "root" $) | nindent 4 }}
+spec:
+  replicas: {{ .Values.api.replicas }}
+  selector:
+    matchLabels:
+      {{- include "pingboard.selectorLabels" (dict "name" "api" "root" $) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "pingboard.labels" (dict "name" "api" "root" $) | nindent 8 }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001 # appuser from the Dockerfile
+        runAsGroup: 10001
+      containers:
+        - name: api
+          image: {{ include "pingboard.image" (dict "component" "api" "root" $) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8000
+          # POSTGRES_USER/PASSWORD/DB from the Secret, then DATABASE_URL built from them.
+          envFrom:
+            - secretRef:
+                name: {{ .Values.database.secretName }}
+          env:
+            {{- include "pingboard.databaseUrl" . | nindent 12 }}
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.api.resources | nindent 12 }}
+          # Hardening: the container can't gain privileges, has no Linux
+          # capabilities, and can't write to its own filesystem.
+          securityContext:
+            {{- include "pingboard.containerSecurity" . | nindent 12 }}
