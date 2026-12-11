@@ -137,3 +137,25 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: bash scripts/smoke-test.sh
+
+  smoke-kind:
+    name: Smoke test (kind)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The same test on Kubernetes: a real 3-node kind cluster on the runner,
+    # the Helm chart installed with values-kind.yaml, then the Phase 1 checks.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Our installer, not the runner's preinstalled tools: the same pinned,
+      # checksummed versions as on the VM.
+      - name: Install kubectl, kind, helm
+        run: |
+          bash scripts/install-k8s-tools.sh
+          # Put ~/.local/bin first on the PATH for the following steps.
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Create the kind cluster
+        run: kind create cluster --config k8s/kind-cluster.yaml --wait 2m
+
+      - run: bash scripts/kind-smoke-test.sh
