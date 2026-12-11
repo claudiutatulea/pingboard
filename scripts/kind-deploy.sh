@@ -5,11 +5,14 @@
 #   kind create cluster --config k8s/kind-cluster.yaml   # once
 #   bash scripts/kind-deploy.sh
 #   NAMESPACE=test bash scripts/kind-deploy.sh            # a second, separate copy
+#   bash scripts/kind-deploy.sh --set worker.replicas=1   # extra args go to helm
+# ENV_FILE (default .env) is where the Postgres credentials are read from.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
 CLUSTER="pingboard"
 NS="${NAMESPACE:-pingboard}"
+ENV_FILE="${ENV_FILE:-.env}"
 CONTEXT="kind-$CLUSTER" # never touch another cluster (e.g. EKS) by accident
 k() { kubectl --context "$CONTEXT" "$@"; }
 
@@ -25,10 +28,10 @@ fi
 # holds secrets (they'd be stored in Helm's release history), and on EKS the
 # Secret comes from AWS Secrets Manager instead (step 5).
 # "Generate, then apply" (--dry-run=client -o yaml | apply) = create or update.
-echo "==> [kind-deploy] Namespace $NS + Secret from .env"
+echo "==> [kind-deploy] Namespace $NS + Secret from $ENV_FILE"
 k create namespace "$NS" --dry-run=client -o yaml | k apply -f -
 k -n "$NS" create secret generic postgres \
-  --from-env-file=<(grep '^POSTGRES_' .env) --dry-run=client -o yaml | k apply -f -
+  --from-env-file=<(grep '^POSTGRES_' "$ENV_FILE") --dry-run=client -o yaml | k apply -f -
 
 echo "==> [kind-deploy] Images $TAG: build and load into the kind nodes"
 # kind nodes can't see the VM's Docker images: `kind load` copies them into
@@ -48,7 +51,8 @@ helm upgrade --install pingboard charts/pingboard \
   --set-file dashboard.indexHtml=dashboard/index.html \
   --set-file dashboard.nginxConf=dashboard/nginx.conf \
   --set-file target.indexHtml=target/index.html \
-  --wait --timeout 5m
+  --wait --timeout 5m \
+  "$@"
 
 echo "==> [kind-deploy] Done:"
 k -n "$NS" get pods -o wide

@@ -592,11 +592,11 @@ Part A — kind on the VM (€0):
        non-root security context. Done when the Phase 1 test passes inside
        Kubernetes (add URL → results; target scaled to 0 → ALERT), and a killed pod
        is replaced.
-- [ ] 3. Helm chart `charts/pingboard` + `values-kind.yaml`; `helm upgrade
+- [x] 3. Helm chart `charts/pingboard` + `values-kind.yaml`; `helm upgrade
        --install` / `helm rollback`. Lint: `helm lint` + kubeconform. CI: kind smoke test.
   - [x] 3a. The chart replaces the plain manifests; `kind-deploy.sh` uses Helm
   - [x] 3b. `helm lint` + kubeconform in `scripts/lint.sh`
-  - [ ] 3c. CI job: kind cluster + chart + the Phase 1 test
+  - [x] 3c. CI job: kind cluster + chart + the Phase 1 test
 
 Part B — EKS (paid: ~$0.25/hour while up, destroyed after every session):
 - [ ] 4. EKS cluster in `infra/dev`: control plane, managed node group
@@ -734,3 +734,21 @@ Design rules / decisions:
   passed all three, kubeconform caught all three. Without it, Kubernetes would
   have rejected them only at deploy time, or (older clients) silently dropped
   the misspelled field.
+
+### Step 3c — Kubernetes smoke test in CI (2026-12-11)
+- `scripts/kind-smoke-test.sh`: the Compose smoke test's checks, on Kubernetes.
+  Deploys the chart into its own namespace `pingboard-smoke` (your `pingboard`
+  namespace is untouched), with credentials from `.env.example` and checks every
+  5 s (`--set config.checkIntervalSeconds=5`). Adds a monitor through the
+  dashboard's `/api` proxy (`kubectl exec` + wget) → UP; target scaled to 0 →
+  DOWN + ALERT in the workers' logs. Deletes the namespace at the end; on
+  failure first prints pods, recent events and logs (the only evidence in CI).
+- `kind-deploy.sh` gained `ENV_FILE` (default `.env`) and passes extra
+  arguments through to `helm` (later `--set` wins).
+- CI job **Smoke test (kind)**: installs the tools with our own pinned,
+  checksummed installer, creates the same 3-node cluster from
+  `k8s/kind-cluster.yaml`, runs the script.
+- Gotcha avoided: `kubectl logs -l <selector>` shows only the last 10 lines per
+  pod by default; `--tail=-1` = all of them.
+- Locally: passed in 1 min 28 s. The api pod restarted once at startup (Postgres
+  not ready yet) and recovered by itself: no `depends_on` in Kubernetes.
