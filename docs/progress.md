@@ -595,7 +595,7 @@ Part A — kind on the VM (€0):
 - [ ] 3. Helm chart `charts/pingboard` + `values-kind.yaml`; `helm upgrade
        --install` / `helm rollback`. Lint: `helm lint` + kubeconform. CI: kind smoke test.
   - [x] 3a. The chart replaces the plain manifests; `kind-deploy.sh` uses Helm
-  - [ ] 3b. `helm lint` + kubeconform in `scripts/lint.sh`
+  - [x] 3b. `helm lint` + kubeconform in `scripts/lint.sh`
   - [ ] 3c. CI job: kind cluster + chart + the Phase 1 test
 
 Part B — EKS (paid: ~$0.25/hour while up, destroyed after every session):
@@ -719,3 +719,18 @@ Design rules / decisions:
   (`worker.replicas=2`) → rollback to 1 → 3 workers again.
 - Migrating the existing namespace: Helm won't adopt objects it didn't create,
   and selectors gained a label: `kubectl delete namespace pingboard` first.
+
+### Step 3b — Chart linting (2026-12-11)
+- `scripts/lint.sh` now checks the chart, in Docker like the other linters
+  (`alpine/helm:4.3.3`, `ghcr.io/yannh/kubeconform:v0.8.0`), twice: with the
+  kind values and with the AWS-shaped defaults, so both sides of every `if` are checked.
+- `helm lint --strict`: chart structure and template errors (bad `{{ }}`,
+  missing `required` values, output that isn't YAML).
+- **kubeconform**: renders the chart (`helm template`, no cluster needed) and
+  validates each object against the official schemas of Kubernetes 1.37.
+  `-strict` = unknown fields are errors. Schemas are fetched from GitHub per run.
+- Verified with three planted mistakes (`imagePullPolice`,
+  `terminationGracePeriodSecond`, `replicas: "1"` as a string): `helm lint`
+  passed all three, kubeconform caught all three. Without it, Kubernetes would
+  have rejected them only at deploy time, or (older clients) silently dropped
+  the misspelled field.
