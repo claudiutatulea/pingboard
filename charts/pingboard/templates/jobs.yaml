@@ -1,0 +1,99 @@
+# checker and worker: the same image (pingboard-jobs), different commands,
+# as in Compose. Neither serves HTTP, so no Service and no HTTP probes: if the
+# process exits, Kubernetes restarts it; that is their health check.
+
+# The checker: exactly 1 (two would check every URL twice).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: checker
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pingboard.labels" (dict "name" "checker" "root" $) | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "pingboard.selectorLabels" (dict "name" "checker" "root" $) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "pingboard.labels" (dict "name" "checker" "root" $) | nindent 8 }}
+      annotations:
+        # Environment variables are read once, at container start. A hash of
+        # the settings in the pod template makes a settings change roll out new pods.
+        checksum/config: {{ include (print $.Template.BasePath "/config.yaml") . | sha256sum }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+      containers:
+        - name: checker
+          image: {{ include "pingboard.image" (dict "component" "jobs" "root" $) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # The image's default command is the checker: nothing to override.
+          # Only what it needs: settings + queue access. No database.
+          envFrom:
+            - configMapRef:
+                name: pingboard-config
+            {{- if .Values.awsLocal.enabled }}
+            - configMapRef:
+                name: aws-local
+            {{- end }}
+          resources:
+            {{- toYaml .Values.checker.resources | nindent 12 }}
+          securityContext:
+            {{- include "pingboard.containerSecurity" . | nindent 12 }}
+---
+# The worker: several copies sharing the queue (Compose: --scale worker=3).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pingboard.labels" (dict "name" "worker" "root" $) | nindent 4 }}
+spec:
+  replicas: {{ .Values.worker.replicas }}
+  selector:
+    matchLabels:
+      {{- include "pingboard.selectorLabels" (dict "name" "worker" "root" $) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "pingboard.labels" (dict "name" "worker" "root" $) | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/config.yaml") . | sha256sum }}
+    spec:
+      # On stop, Kubernetes sends SIGTERM, waits this long, then SIGKILL.
+      # The worker finishes its current 10 s long-poll first (Compose: 15 s).
+      terminationGracePeriodSeconds: 15
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+      containers:
+        - name: worker
+          image: {{ include "pingboard.image" (dict "component" "jobs" "root" $) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["python", "-m", "app.worker"]
+          # Database + queue. No API_URL, no check settings.
+          envFrom:
+            - secretRef:
+                name: {{ .Values.database.secretName }}
+            {{- if .Values.awsLocal.enabled }}
+            - configMapRef:
+                name: aws-local
+            {{- end }}
+          env:
+            - name: SQS_QUEUE_URL
+              valueFrom:
+                configMapKeyRef: # just this one key of the ConfigMap
+                  name: pingboard-config
+                  key: SQS_QUEUE_URL
+            {{- include "pingboard.databaseUrl" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.worker.resources | nindent 12 }}
+          securityContext:
+            {{- include "pingboard.containerSecurity" . | nindent 12 }}

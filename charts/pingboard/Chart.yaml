@@ -1,0 +1,10 @@
+# A Helm chart: a package of Kubernetes manifest *templates* plus default
+# settings (values.yaml). Helm fills in the templates with the values and
+# applies the result as one "release", which it can upgrade and roll back.
+apiVersion: v2 # chart format of Helm 3+
+name: pingboard
+description: Pingboard uptime monitor (api, checker, worker, dashboard)
+type: application
+# The chart's own version: bump it when the templates change. The app's
+# version is the image tag (git SHA), passed in at deploy time.
+version: 0.1.0

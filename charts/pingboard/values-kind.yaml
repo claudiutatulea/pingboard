@@ -1,0 +1,26 @@
+# kind on the VM: everything runs inside the cluster.
+# Used by scripts/kind-deploy.sh, which also passes image.tag and the
+# file contents (--set-file), so they always come from the files Compose uses.
+
+image:
+  # Images are copied into the nodes with `kind load`, never pulled:
+  # Never = fail loudly if one is missing instead of searching Docker Hub.
+  pullPolicy: Never
+
+config:
+  sqsQueueUrl: http://queue:9324/000000000000/check-results
+
+awsLocal:
+  enabled: true
+
+postgres:
+  enabled: true
+
+elasticmq:
+  enabled: true
+
+dashboard:
+  enabled: true
+
+target:
+  enabled: true

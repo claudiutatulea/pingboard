@@ -1,54 +1,54 @@
 #!/usr/bin/env bash
-# Deploy (or update) Pingboard on the local kind cluster, from scratch or not.
-# Safe to re-run: every step is "make it so", not "create".
+# Deploy (or update) Pingboard on the local kind cluster with Helm.
+# Safe to re-run: `helm upgrade --install` installs the first time, upgrades after.
 #
 #   kind create cluster --config k8s/kind-cluster.yaml   # once
 #   bash scripts/kind-deploy.sh
-#
-# Step 3 replaces most of this with one `helm upgrade --install`.
+#   NAMESPACE=test bash scripts/kind-deploy.sh            # a second, separate copy
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
 CLUSTER="pingboard"
-NS="pingboard"
-k() { kubectl --context "kind-$CLUSTER" "$@"; } # never touch another cluster by accident
+NS="${NAMESPACE:-pingboard}"
+CONTEXT="kind-$CLUSTER" # never touch another cluster (e.g. EKS) by accident
+k() { kubectl --context "$CONTEXT" "$@"; }
 
-echo "==> [kind-deploy] Namespace"
-k apply -f k8s/manifests/00-namespace.yaml
+# Image tag = the git commit, so a new commit = a new tag = Kubernetes rolls out
+# new pods by itself (no `rollout restart`). Uncommitted changes get a unique
+# suffix, otherwise an edited-but-uncommitted build would reuse the old tag.
+TAG="$(git rev-parse --short HEAD)"
+if [ -n "$(git status --porcelain)" ]; then
+  TAG="$TAG-dirty-$(date +%Y%m%d%H%M%S)"
+fi
 
-# "Generate, then apply" (--dry-run=client -o yaml | apply): unlike `create`,
-# it updates the object if it exists. Secrets/ConfigMaps from files stay out of
-# the YAML, so the same files feed Compose and Kubernetes.
-echo "==> [kind-deploy] Secret + ConfigMaps from files"
+# The namespace and the database Secret live outside the chart: the chart never
+# holds secrets (they'd be stored in Helm's release history), and on EKS the
+# Secret comes from AWS Secrets Manager instead (step 5).
+# "Generate, then apply" (--dry-run=client -o yaml | apply) = create or update.
+echo "==> [kind-deploy] Namespace $NS + Secret from .env"
+k create namespace "$NS" --dry-run=client -o yaml | k apply -f -
 k -n "$NS" create secret generic postgres \
   --from-env-file=<(grep '^POSTGRES_' .env) --dry-run=client -o yaml | k apply -f -
-k -n "$NS" create configmap elasticmq-config \
-  --from-file=elasticmq.conf=queue/elasticmq.conf --dry-run=client -o yaml | k apply -f -
-k -n "$NS" create configmap dashboard-files \
-  --from-file=dashboard/index.html --from-file=dashboard/nginx.conf --dry-run=client -o yaml | k apply -f -
-k -n "$NS" create configmap target-files \
-  --from-file=target/index.html --dry-run=client -o yaml | k apply -f -
 
-echo "==> [kind-deploy] Images: build and load into the kind nodes"
+echo "==> [kind-deploy] Images $TAG: build and load into the kind nodes"
 # kind nodes can't see the VM's Docker images: `kind load` copies them into
-# every node's containerd. That's why the manifests say imagePullPolicy: Never.
-IMAGE_TAG=kind bash scripts/build-docker.sh
-kind load docker-image pingboard-api:kind pingboard-jobs:kind --name "$CLUSTER"
+# every node's containerd (hence imagePullPolicy: Never in values-kind.yaml).
+IMAGE_TAG="$TAG" bash scripts/build-docker.sh
+kind load docker-image "pingboard-api:$TAG" "pingboard-jobs:$TAG" --name "$CLUSTER"
 
-echo "==> [kind-deploy] Manifests"
-k apply -f k8s/manifests/
-
-# Same tag "kind" every time = Kubernetes sees no change in the Deployment and
-# keeps the old pods. Restarting them makes them start from the new image.
-# (Step 3: a new git-SHA tag per build makes this unnecessary.)
-echo "==> [kind-deploy] Restart app pods (new image, same tag)"
-k -n "$NS" rollout restart deployment api checker worker dashboard
-
-echo "==> [kind-deploy] Waiting for everything to be ready"
-k -n "$NS" rollout status statefulset/postgres --timeout=180s
-for d in queue api checker worker dashboard target; do
-  k -n "$NS" rollout status "deployment/$d" --timeout=180s
-done
+echo "==> [kind-deploy] helm upgrade --install"
+# --set-file puts a file's content into a value: the chart gets the same
+# files Compose uses. --wait: only report success once every pod is ready
+# (fails after --timeout; the previous revision keeps running).
+helm upgrade --install pingboard charts/pingboard \
+  --kube-context "$CONTEXT" --namespace "$NS" \
+  --values charts/pingboard/values-kind.yaml \
+  --set image.tag="$TAG" \
+  --set-file elasticmq.config=queue/elasticmq.conf \
+  --set-file dashboard.indexHtml=dashboard/index.html \
+  --set-file dashboard.nginxConf=dashboard/nginx.conf \
+  --set-file target.indexHtml=target/index.html \
+  --wait --timeout 5m
 
 echo "==> [kind-deploy] Done:"
 k -n "$NS" get pods -o wide

@@ -1,0 +1,93 @@
+# Default settings of the chart. Each environment overrides what differs in
+# its own file (values-kind.yaml now, values-eks.yaml in step 5), and the
+# deploy script adds what's only known at deploy time (image tag, file contents):
+#   helm upgrade --install pingboard charts/pingboard -f charts/pingboard/values-kind.yaml --set image.tag=...
+# Later sources win: values.yaml < -f file < --set.
+#
+# The defaults describe the AWS-shaped setup: database and queue are external
+# (RDS, SQS), and the kind-only pieces are switched off.
+
+image:
+  # Prefix in front of the image names, e.g. the ECR registry address on EKS
+  # (looked up by the deploy script: it contains the account ID). Empty = local.
+  registry: ""
+  # REQUIRED: the git SHA the images were built from. A new tag per build is
+  # what makes Kubernetes roll out new pods (same tag = "nothing changed").
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# Settings for checker and worker (become the ConfigMap "pingboard-config").
+config:
+  sqsQueueUrl: "" # REQUIRED
+  checkIntervalSeconds: 60
+  checkTimeoutSeconds: 10
+
+database:
+  host: postgres
+  # A Secret with POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB. Not created by
+  # the chart: secrets never go into values files (they'd end up in git or in
+  # Helm's release history). kind: created from .env by scripts/kind-deploy.sh.
+  secretName: postgres
+
+# kind only: point boto3 at ElasticMQ with dummy credentials.
+awsLocal:
+  enabled: false
+  endpointUrl: http://queue:9324
+  region: eu-central-1
+
+api:
+  # 1 for now: the API creates the tables at startup (schema.sql), and two
+  # pods doing that at the same moment can collide.
+  replicas: 1
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 256Mi }
+
+# Always exactly 1 replica (two would check every URL twice): not a setting.
+checker:
+  resources:
+    requests: { cpu: 20m, memory: 64Mi }
+    limits: { memory: 128Mi }
+
+worker:
+  replicas: 3
+  resources:
+    requests: { cpu: 20m, memory: 64Mi }
+    limits: { memory: 128Mi }
+
+# --- kind only: in-cluster stand-ins for RDS and SQS, plus the dashboard and
+# the dummy target (on AWS the dashboard is on S3 + CloudFront). ---
+
+postgres:
+  enabled: false
+  image: postgres:18-alpine
+  storage: 1Gi
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 512Mi }
+
+elasticmq:
+  enabled: false
+  image: softwaremill/elasticmq-native:1.7.1
+  config: "" # contents of queue/elasticmq.conf (--set-file)
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 128Mi }
+
+dashboard:
+  enabled: false
+  replicas: 2
+  image: nginxinc/nginx-unprivileged:1.30-alpine
+  indexHtml: "" # contents of dashboard/index.html (--set-file)
+  nginxConf: "" # contents of dashboard/nginx.conf (--set-file)
+  resources:
+    requests: { cpu: 10m, memory: 16Mi }
+    limits: { memory: 64Mi }
+
+target:
+  enabled: false
+  image: nginxinc/nginx-unprivileged:1.30-alpine
+  indexHtml: "" # contents of target/index.html (--set-file)
+  resources:
+    requests: { cpu: 10m, memory: 16Mi }
+    limits: { memory: 64Mi }
