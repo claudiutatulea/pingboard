@@ -44,9 +44,12 @@ resource "aws_subnet" "public" {
   availability_zone = local.azs[count.index]
   cidr_block        = cidrsubnet(var.vpc_cidr, 8, count.index)
 
-  # No automatic public IPs: anything that needs one asks for it explicitly
-  # (public IPv4 addresses cost ~€3.50/month each since 2024).
-  map_public_ip_on_launch = false
+  # Instances launched here get a public IP: the EKS nodes live here (Phase 4,
+  # option A) and, with no NAT gateway, that IP is their only way out to the
+  # internet (pulling images, the checker pinging URLs). Inbound is still
+  # closed by their security group. Each public IPv4 costs ~$0.005/hour.
+  # (RDS is in the private subnets; the ALB in step 6 manages its own IPs.)
+  map_public_ip_on_launch = true
 
   tags = { Name = "${local.name}-public-${local.azs[count.index]}" }
 }

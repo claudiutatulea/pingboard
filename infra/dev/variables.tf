@@ -73,3 +73,29 @@ variable "dashboard_domain" {
   type        = string
   default     = "pingboard.sodeep.link"
 }
+
+# --- Kubernetes (eks.tf) ---
+
+variable "eks_version" {
+  description = "Kubernetes version of the EKS cluster (same as kind: k8s/kind-cluster.yaml)."
+  type        = string
+  default     = "1.37"
+}
+
+variable "eks_node_instance_type" {
+  description = "Worker node size. t3.medium: 2 vCPU, 4 GB RAM, ~$0.046/hour; fits up to 17 pods (VPC CNI limit)."
+  type        = string
+  default     = "t3.medium"
+}
+
+variable "eks_node_count" {
+  description = "Number of worker nodes (2: pods spread over 2 AZs, like kind's 2 workers)."
+  type        = number
+  default     = 2
+}
+
+variable "eks_public_access_cidrs" {
+  description = "IP ranges allowed to reach the public Kubernetes API endpoint. Requests still need AWS credentials and an access entry."
+  type        = list(string)
+  default     = ["0.0.0.0/0"]
+}

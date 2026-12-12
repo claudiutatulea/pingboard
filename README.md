@@ -2,6 +2,13 @@
 
 [![CI](https://github.com/claudiutatulea/pingboard/actions/workflows/ci.yml/badge.svg)](https://github.com/claudiutatulea/pingboard/actions/workflows/ci.yml)
 
+**Status:** phases 1–3 complete, phase 4 (Kubernetes) in progress: running on
+kind locally, EKS next. See [Progress](#progress).
+
+**Cost:** the AWS dev environment is created for a working session and
+destroyed afterwards: about $0.02/hour while up (about $0.25/hour once EKS is
+added), and under $1/month when torn down, with a $25/month budget alarm.
+
 An uptime monitor: you register URLs, checkers ping them every minute, the
 results flow through a queue to workers that store them and raise an alert when
 a site goes down.
