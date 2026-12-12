@@ -1,26 +1,166 @@
 # Pingboard
 
-An uptime monitor with public status pages, built as a DevOps learning project.
-The app is deliberately small; the point is the infrastructure around it
-(Docker, GitHub Actions, Terraform, Kubernetes, Lambda, Ansible, observability).
+[![CI](https://github.com/claudiutatulea/pingboard/actions/workflows/ci.yml/badge.svg)](https://github.com/claudiutatulea/pingboard/actions/workflows/ci.yml)
 
-See [CLAUDE.md](CLAUDE.md) for the full plan and [docs/progress.md](docs/progress.md)
-for what has been built so far.
+An uptime monitor: you register URLs, checkers ping them every minute, the
+results flow through a queue to workers that store them and raise an alert when
+a site goes down.
 
-## Layout
+**The app is deliberately small. The point of this project is everything around
+it:** containers, CI/CD, infrastructure as code on AWS, Kubernetes, serverless,
+configuration management and observability, built step by step in 8 phases,
+each one working and documented before the next one starts.
 
-| Folder       | What it holds                                                    |
-|--------------|------------------------------------------------------------------|
-| `api/`       | FastAPI service: monitors CRUD, check history, `/status`, `/health` |
-| `jobs/`      | One image, two commands: the **checker** (pings URLs) and the **worker** (saves results, alerts) |
-| `dashboard/` | Static HTML page served by nginx                                 |
-| `target/`    | Dummy nginx site to monitor (stop it to simulate an outage)      |
-| `scripts/`   | Shell scripts used by CI (one script per pipeline step)          |
-| `docs/`      | Progress log and notes                                           |
+The full engineering log (every step, every decision and why, every gotcha hit
+along the way) is in **[docs/progress.md](docs/progress.md)**.
 
-## Run locally (Phase 1)
+## Architecture
 
+```mermaid
+flowchart LR
+    user([Browser]) --> cf[CloudFront<br/>custom domain + HTTPS]
+    cf -->|static page| s3[(S3<br/>dashboard)]
+    cf -->|/api/*| api
+    subgraph eks [Kubernetes: EKS]
+        api[API<br/>FastAPI]
+        worker[Workers<br/>autoscaled on queue depth]
+    end
+    checker[Checkers<br/>Lambda, 3 regions] -->|monitor list| api
+    checker -->|results| sqs[[SQS]]
+    sqs --> worker
+    api --> rds[(RDS Postgres)]
+    worker --> rds
+    worker -->|site down| alert[Alerts<br/>SNS / SES]
+```
+
+This is the target. Locally the same services run in Docker Compose or on a
+kind cluster, with ElasticMQ standing in for SQS: only the endpoint URL changes.
+
+## Progress
+
+| Phase | Topic | Status |
+|---|---|---|
+| 1 | Local stack in Docker Compose | ✅ Done |
+| 2 | GitHub Actions CI: lint, tests, image builds + scans, smoke test | ✅ Done |
+| 3 | Terraform on AWS: VPC, RDS, ECR, S3 + CloudFront, OIDC for CI | ✅ Done |
+| 4 | Kubernetes: kind locally, then EKS; Helm, autoscaling | 🚧 kind part done, EKS next |
+| 5 | Lambda checkers in 3 regions, results via SQS | Planned |
+| 6 | Ansible: Prometheus + Grafana monitoring server | Planned |
+| 7 | Continuous delivery: auto-deploy on merge, staging + prod | Planned |
+| 8 | Chaos testing: break it, watch the alerts | Planned |
+
+### Phase 1: Local stack in Docker Compose ✅
+Seven services start with one `docker compose up`: Postgres, the API, the
+queue, the checker, the workers, the dashboard and a dummy target site.
+- Multi-stage Dockerfiles on slim base images, running as a non-root user
+- Healthchecks, with services starting only when their dependencies are healthy
+- All configuration through environment variables; containers hold no state
+- Checker and worker share one image with different start commands
+- Workers scale horizontally (`--scale worker=3`): idempotent writes and row
+  locking give exactly one alert per outage, even with several workers
+- Failed messages go to a dead-letter queue instead of being retried forever
+
+### Phase 2: CI with GitHub Actions ✅
+Every pull request is linted, tested, built, scanned and smoke-tested, and
+`main` accepts only green PRs.
+- Every CI stage is a script in `scripts/`, so it runs the same locally and in CI
+- Lint: ruff (Python), hadolint (Dockerfiles), shellcheck, actionlint; later
+  also Terraform and the Helm chart
+- Unit tests against a real Postgres service container
+- Image scanning with Trivy, failing on fixable critical CVEs; the first scan's
+  high-severity findings were fixed by shipping images without a package installer
+- Smoke test: the whole stack in Compose, end to end, including a simulated outage
+- Branch protection (required checks, no direct pushes); actions pinned to
+  commit SHAs; Dependabot with rules learned from its first, wrong PRs
+
+### Phase 3: Terraform on AWS ✅
+All AWS resources are in Terraform, split into stacks by lifecycle, and the dev
+environment is **destroyed after every session** and recreated from nothing.
+- `bootstrap` (permanent): state bucket with S3-native locking, budget alarm,
+  GitHub OIDC provider
+- `shared`: ECR repositories; CI pushes images on merge through **OIDC**, with
+  no AWS keys stored in GitHub, using a role only `main` can assume
+- `dev`: VPC across 2 availability zones with no NAT gateway (to save cost),
+  RDS Postgres in private subnets with its password managed in Secrets
+  Manager, the dashboard on private S3 behind CloudFront, a custom domain
+  with an ACM certificate validated through DNS
+- **IAM least privilege**: the Terraform user can only create roles under a
+  permissions boundary; its permissions were audited with the IAM policy
+  simulator, which found and removed two paths to admin
+- Drill: destroy and recreate the whole dev stack twice in a row, with a
+  read-only check script verifying it each time (about 5 minutes each way)
+
+### Phase 4: Kubernetes 🚧
+**Done (kind, local):**
+- Kubernetes tools installed at pinned versions with SHA-256 checksum
+  verification; a 3-node kind cluster
+- Postgres as a StatefulSet with a persistent volume; the queue, the API,
+  the checker, 3 workers, the dashboard and the target as Deployments
+- Readiness and liveness probes, resource requests and limits, hardened pods
+  (non-root, read-only filesystem, all Linux capabilities dropped)
+- **Helm chart** with one values file per environment, `helm rollback`, and
+  image tags taken from the git commit
+- Chart linting: `helm lint` plus kubeconform against the Kubernetes 1.37
+  schemas (catches typos that `helm lint` misses)
+- CI job that creates a kind cluster, installs the chart and runs the outage test
+
+**Next (EKS, AWS):** the EKS cluster in Terraform, images from ECR, RDS with its
+password synced by External Secrets Operator, SQS, one IAM role per component
+through EKS Pod Identity, an ALB behind CloudFront, and KEDA scaling the
+workers on queue depth.
+
+### Phases 5–8: planned
+Checkers as Lambda functions in 3 AWS regions; Ansible configuring a Prometheus
+and Grafana monitoring server; automatic deploys to staging and production
+on merge; and finally chaos testing to prove the alerting works.
+
+## Principles
+- **Destroyable by design**: every environment comes up and goes down with one
+  command each, repeatedly. Nothing is created by clicking in the console.
+- **Least privilege everywhere**: per-component IAM roles, per-pod settings
+  and secrets, private subnets, OIDC instead of stored keys.
+- **Same artifacts everywhere**: one image per git commit, one Helm chart with
+  a values file per environment.
+- **Cost-aware**: no NAT gateway, budget alarms, and the paid resources exist
+  only while they are in use.
+- **Everything pinned**: base images, tools, GitHub Actions and Kubernetes
+  versions, so builds are reproducible.
+
+## Repository layout
+
+| Folder | What it holds |
+|---|---|
+| `api/` | FastAPI service: monitors CRUD, check history, `/status`, `/health` |
+| `jobs/` | One image, two commands: the **checker** (pings URLs) and the **worker** (saves results, alerts) |
+| `dashboard/` | Static HTML page, served by nginx locally and by S3 + CloudFront on AWS |
+| `target/` | Dummy site to monitor (stop it to simulate an outage) |
+| `queue/` | ElasticMQ config (local SQS stand-in) |
+| `infra/` | Terraform stacks: `bootstrap`, `shared`, `dev` |
+| `charts/pingboard/` | Helm chart, with `values-kind.yaml` (EKS values next) |
+| `k8s/` | kind cluster definition |
+| `scripts/` | Every CI and ops step as a script: lint, test, build, scan, publish, deploy, smoke tests, checks |
+| `.github/` | CI workflow and Dependabot config |
+| `docs/` | [progress.md](docs/progress.md): the step-by-step engineering log |
+
+## Run it yourself
+
+**Docker Compose** (needs Docker):
 ```bash
 cp .env.example .env
-docker compose up
+docker compose up                       # dashboard: http://localhost:8081
+docker compose stop target              # simulate an outage → ALERT in the worker logs
+```
+
+**Kubernetes on kind** (needs Docker; tools: `bash scripts/install-k8s-tools.sh`):
+```bash
+kind create cluster --config k8s/kind-cluster.yaml
+bash scripts/kind-deploy.sh             # build, load and helm install
+kubectl -n pingboard port-forward svc/dashboard 8082:8080   # http://localhost:8082
+```
+
+**The checks CI runs:**
+```bash
+bash scripts/lint.sh
+bash scripts/smoke-test.sh              # Compose, end to end
+bash scripts/kind-smoke-test.sh         # Kubernetes, end to end
 ```
