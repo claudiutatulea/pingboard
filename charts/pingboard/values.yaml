@@ -47,6 +47,11 @@ externalSecrets:
   rdsSecretArn: "" # REQUIRED when enabled; contains the account ID: passed at deploy time
   refreshInterval: 5m # how often ESO re-reads it (RDS rotates the password every 7 days)
 
+# EKS: the ALB target group (infra/dev/alb.tf) to fill with the api pods.
+# Empty = no TargetGroupBinding (kind). Contains the account ID: passed at deploy time.
+targetGroupBinding:
+  targetGroupArn: ""
+
 # Kubernetes ServiceAccounts for our pods: their identity inside the cluster,
 # and on EKS the key to their AWS permissions (Pod Identity associations in
 # infra/dev/pod-identity.tf match on these names).

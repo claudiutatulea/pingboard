@@ -125,6 +125,34 @@ data "aws_cloudfront_cache_policy" "caching_optimized" {
 # SecurityHeadersPolicy adds response headers telling browsers: HTTPS only
 # (HSTS), don't let other sites frame this page, don't guess content types,
 # limit what the Referer header leaks.
+# For /api/*: nothing cached (every request reaches the API), and all of the
+# viewer's request (query string, headers like Content-Type, body) forwarded,
+# except the Host header (the ALB doesn't know our domain name).
+data "aws_cloudfront_cache_policy" "caching_disabled" {
+  name = "Managed-CachingDisabled"
+}
+
+data "aws_cloudfront_origin_request_policy" "all_viewer_except_host" {
+  name = "Managed-AllViewerExceptHostHeader"
+}
+
+# A CloudFront Function: a few lines of JavaScript run at the edge on each
+# request. Removes the /api prefix, as nginx's proxy_pass does locally:
+#   /api/status -> /status. (Free tier: 2 million invocations a month.)
+resource "aws_cloudfront_function" "strip_api_prefix" {
+  name    = "${local.name}-strip-api-prefix"
+  runtime = "cloudfront-js-2.0"
+  comment = "/api/x -> /x before forwarding to the API"
+  publish = true
+  code    = <<-EOT
+    function handler(event) {
+      var request = event.request;
+      request.uri = request.uri.replace(/^\/api/, "") || "/";
+      return request;
+    }
+  EOT
+}
+
 data "aws_cloudfront_response_headers_policy" "security_headers" {
   name = "Managed-SecurityHeadersPolicy"
 }
@@ -147,7 +175,37 @@ resource "aws_cloudfront_distribution" "dashboard" {
     origin_access_control_id = aws_cloudfront_origin_access_control.dashboard.id
   }
 
-  # How requests are handled. Phase 4 adds an "ordered" behaviour for /api/*.
+  # Second origin: the API's load balancer (alb.tf). Plain HTTP, see there.
+  origin {
+    origin_id   = "api-alb"
+    domain_name = aws_lb.api.dns_name
+    custom_origin_config {
+      http_port              = 80
+      https_port             = 443
+      origin_protocol_policy = "http-only"
+      origin_ssl_protocols   = ["TLSv1.2"]
+    }
+  }
+
+  # /api/* goes to the API: same hostname as the page, so no CORS (the page
+  # calls /api/... exactly as it does through nginx locally).
+  ordered_cache_behavior {
+    path_pattern               = "/api/*"
+    target_origin_id           = "api-alb"
+    viewer_protocol_policy     = "https-only"
+    allowed_methods            = ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"]
+    cached_methods             = ["GET", "HEAD"]
+    cache_policy_id            = data.aws_cloudfront_cache_policy.caching_disabled.id # live data: never cache
+    origin_request_policy_id   = data.aws_cloudfront_origin_request_policy.all_viewer_except_host.id
+    response_headers_policy_id = data.aws_cloudfront_response_headers_policy.security_headers.id
+
+    function_association {
+      event_type   = "viewer-request"
+      function_arn = aws_cloudfront_function.strip_api_prefix.arn
+    }
+  }
+
+  # Everything else: the static page from S3.
   default_cache_behavior {
     target_origin_id           = "dashboard-s3"
     viewer_protocol_policy     = "redirect-to-https" # http:// gets a redirect to https://

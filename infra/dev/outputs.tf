@@ -77,3 +77,13 @@ output "results_dlq_url" {
   description = "URL of the dead-letter queue (inspect failed messages here)."
   value       = aws_sqs_queue.results_dlq.url
 }
+
+output "api_target_group_arn" {
+  description = "ALB target group the Load Balancer Controller fills with api pod IPs."
+  value       = aws_lb_target_group.api.arn
+}
+
+output "api_url" {
+  description = "The API through CloudFront (what the dashboard page calls)."
+  value       = "https://${var.dashboard_domain}/api/"
+}
