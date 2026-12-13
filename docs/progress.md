@@ -608,7 +608,7 @@ Part B — EKS (paid: ~$0.25/hour while up, destroyed after every session):
        one least-privilege role per component. First real database connection.
   - [x] 5a. Terraform: SQS queue + DLQ, Pod Identity roles (checker, worker,
         ESO, vpc-cni), database reachable from the cluster
-  - [ ] 5b. Chart: ServiceAccounts, `values-eks.yaml`, ExternalSecret for the
+  - [x] 5b. Chart: ServiceAccounts, `values-eks.yaml`, ExternalSecret for the
         database URL; lint the EKS variant too
   - [ ] 5c. `scripts/eks-deploy.sh` (ESO + chart); paid session: apply, deploy,
         test end to end, destroy
@@ -820,3 +820,34 @@ Design rules / decisions:
   under the boundary, CreatePodIdentityAssociation, CreateQueue).
 - Plan: 60 resources (46 + 14). Not applied alone: 5c applies and tests it all
   in one paid session.
+
+### Step 5b — Chart ready for EKS (2026-12-13)
+- `values-eks.yaml`: no Postgres, ElasticMQ, dashboard or aws-local; images
+  from ECR (`IfNotPresent`); the target stays (to test alerts). Everything
+  account-specific (registry, queue URL, DB host, secret ARN) is passed at
+  deploy time from Terraform outputs, never committed.
+- **ServiceAccounts** `api`, `checker`, `worker`: the names the Pod Identity
+  associations match on. `automountServiceAccountToken: false`: our apps never
+  call the Kubernetes API, so no token in the pods (Pod Identity uses its own).
+- `AWS_DEFAULT_REGION` in the ConfigMap: Pod Identity gives credentials, not a
+  region. kind keeps eu-central-1 (ElasticMQ's region).
+- **External Secrets** (`externalsecret.yaml`, EKS only): a `SecretStore`
+  (Secrets Manager, no credentials of its own: ESO's Pod Identity role) and an
+  `ExternalSecret` that writes Secret `postgres` with one key, `DATABASE_URL`,
+  built by ESO's template from the RDS secret's username + password.
+  `database.urlFromSecret: true`: api and worker take just that key.
+- RDS-generated passwords can contain `# ? % :` which break a URL: the
+  template percent-encodes the password (`urlquery`). Tested before paying for
+  anything: ESO on kind with its fake provider and the password
+  `p#a?ss%w:rd&x/y` → `p%23a%3Fss%25w%3Ard%26x%2Fy`, and psycopg decodes it back exactly.
+- Helm and ESO both use `{{ }}` templates: Helm must print ESO's literally,
+  `{{ "{{" }} .username {{ "}}" }}`. A bare `{{ }}`, even in a comment, is a parse error.
+- **Gotcha (finalizers)**: uninstalling ESO while an ExternalSecret still
+  existed left the ExternalSecret, its CRD and two namespaces stuck in
+  "Terminating" forever: its finalizer can only be removed by the ESO
+  controller, which was gone. Fixed by removing the finalizer by hand
+  (`kubectl patch ... -p '{"metadata":{"finalizers":null}}'`). **Teardown
+  order on EKS: the app first, then ESO.**
+- Lint: third variant `eks`; kubeconform validates ExternalSecret/SecretStore
+  with schemas from the community CRDs-catalog. kind smoke test still passes.
+  Chart version 0.2.0.

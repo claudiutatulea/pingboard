@@ -24,6 +24,8 @@ spec:
         # the settings in the pod template makes a settings change roll out new pods.
         checksum/config: {{ include (print $.Template.BasePath "/config.yaml") . | sha256sum }}
     spec:
+      # On EKS: the IAM role that may only send to the queue.
+      {{- include "pingboard.podIdentity" (dict "name" "checker" "root" $) | nindent 6 }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -69,6 +71,8 @@ spec:
       # On stop, Kubernetes sends SIGTERM, waits this long, then SIGKILL.
       # The worker finishes its current 10 s long-poll first (Compose: 15 s).
       terminationGracePeriodSeconds: 15
+      # On EKS: the IAM role that may only receive and delete from the queue.
+      {{- include "pingboard.podIdentity" (dict "name" "worker" "root" $) | nindent 6 }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -79,19 +83,23 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["python", "-m", "app.worker"]
           # Database + queue. No API_URL, no check settings.
+          {{- if or .Values.awsLocal.enabled (not .Values.database.urlFromSecret) }}
           envFrom:
-            - secretRef:
-                name: {{ .Values.database.secretName }}
+            {{- include "pingboard.databaseEnvFrom" . | trim | nindent 12 }}
             {{- if .Values.awsLocal.enabled }}
             - configMapRef:
                 name: aws-local
             {{- end }}
+          {{- end }}
           env:
-            - name: SQS_QUEUE_URL
+            # Just these keys of the ConfigMap (configMapKeyRef), not all of it.
+            {{- range list "SQS_QUEUE_URL" "AWS_DEFAULT_REGION" }}
+            - name: {{ . }}
               valueFrom:
-                configMapKeyRef: # just this one key of the ConfigMap
+                configMapKeyRef:
                   name: pingboard-config
-                  key: SQS_QUEUE_URL
+                  key: {{ . }}
+            {{- end }}
             {{- include "pingboard.databaseUrl" . | nindent 12 }}
           resources:
             {{- toYaml .Values.worker.resources | nindent 12 }}

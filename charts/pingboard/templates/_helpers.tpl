@@ -46,10 +46,39 @@ capabilities:
 {{- end }}
 
 {{/*
-DATABASE_URL built by Kubernetes from the Secret's values ($(VAR) expansion,
-from variables defined earlier for the same container).
+Database settings for a container, as "envFrom" and "env" list items.
+  urlFromSecret (EKS): only the DATABASE_URL key of the Secret, ready-made.
+  otherwise (kind):    all POSTGRES_* keys of the Secret (envFrom), and
+                       DATABASE_URL built from them by Kubernetes ($(VAR)
+                       expansion, from variables defined earlier).
 */}}
+{{- define "pingboard.databaseEnvFrom" -}}
+{{- if not .Values.database.urlFromSecret }}
+- secretRef:
+    name: {{ .Values.database.secretName }}
+{{- end }}
+{{- end }}
+
 {{- define "pingboard.databaseUrl" -}}
 - name: DATABASE_URL
+{{- if .Values.database.urlFromSecret }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.database.secretName }}
+      key: DATABASE_URL
+{{- else }}
   value: postgresql://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@{{ .Values.database.host }}:5432/$(POSTGRES_DB)
+{{- end }}
+{{- end }}
+
+{{/*
+Pod-level settings shared by our app pods: the service account (= AWS role on
+EKS), and no Kubernetes API token mounted: our apps never call the Kubernetes
+API, so a stolen token would only be a risk. (Pod Identity mounts its own,
+separate token for AWS.)
+Call with: include "pingboard.podIdentity" (dict "name" "worker" "root" $)
+*/}}
+{{- define "pingboard.podIdentity" -}}
+serviceAccountName: {{ if .root.Values.serviceAccounts.create }}{{ .name }}{{ else }}default{{ end }}
+automountServiceAccountToken: false
 {{- end }}

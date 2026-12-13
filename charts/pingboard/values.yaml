@@ -22,18 +22,41 @@ config:
   checkIntervalSeconds: 60
   checkTimeoutSeconds: 10
 
+# Region for boto3 (AWS_DEFAULT_REGION). Pod Identity provides credentials,
+# not the region.
+aws:
+  region: eu-west-1
+
 database:
   host: postgres
-  # A Secret with POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB. Not created by
-  # the chart: secrets never go into values files (they'd end up in git or in
-  # Helm's release history). kind: created from .env by scripts/kind-deploy.sh.
+  name: pingboard # database name (EKS: the one RDS creates, db_name in Terraform)
+  # The Secret holding the database credentials. Never created from values:
+  # secrets don't go into values files (they'd end up in git or in Helm's
+  # release history).
+  #   kind: POSTGRES_USER/PASSWORD/DB, created from .env by scripts/kind-deploy.sh;
+  #         the chart builds DATABASE_URL from them.
+  #   EKS:  a ready-made DATABASE_URL key, written by External Secrets (below).
   secretName: postgres
+  urlFromSecret: false # true = take DATABASE_URL as is from the Secret
+
+# EKS: External Secrets Operator (ESO) copies the password RDS keeps in AWS
+# Secrets Manager into the Kubernetes Secret database.secretName, and keeps it
+# in sync. Needs ESO installed in the cluster (scripts/eks-deploy.sh does that).
+externalSecrets:
+  enabled: false
+  rdsSecretArn: "" # REQUIRED when enabled; contains the account ID: passed at deploy time
+  refreshInterval: 5m # how often ESO re-reads it (RDS rotates the password every 7 days)
+
+# Kubernetes ServiceAccounts for our pods: their identity inside the cluster,
+# and on EKS the key to their AWS permissions (Pod Identity associations in
+# infra/dev/pod-identity.tf match on these names).
+serviceAccounts:
+  create: true
 
 # kind only: point boto3 at ElasticMQ with dummy credentials.
 awsLocal:
   enabled: false
   endpointUrl: http://queue:9324
-  region: eu-central-1
 
 api:
   # 1 for now: the API creates the tables at startup (schema.sql), and two
