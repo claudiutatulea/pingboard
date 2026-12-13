@@ -67,3 +67,13 @@ output "eks_kubeconfig_command" {
   description = "Adds the cluster to ~/.kube/config as context \"pingboard-dev\"."
   value       = "aws eks update-kubeconfig --region ${var.aws_region} --name ${aws_eks_cluster.main.name} --alias ${aws_eks_cluster.main.name}"
 }
+
+output "results_queue_url" {
+  description = "URL of the SQS results queue (the app's SQS_QUEUE_URL on EKS)."
+  value       = aws_sqs_queue.results.url
+}
+
+output "results_dlq_url" {
+  description = "URL of the dead-letter queue (inspect failed messages here)."
+  value       = aws_sqs_queue.results_dlq.url
+}
