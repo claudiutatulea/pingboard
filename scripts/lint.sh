@@ -70,18 +70,31 @@ helm_run() {
     -e HELM_CACHE_HOME=/tmp -e HELM_CONFIG_HOME=/tmp -e HELM_DATA_HOME=/tmp \
     "$HELM_IMAGE" "$@"
 }
-# Two variants, so both sides of every `if` in the templates get checked:
+# Three variants, so both sides of every `if` in the templates get checked:
 #   kind     = values-kind.yaml + the files kind-deploy.sh passes in
-#   defaults = values.yaml only (AWS-shaped), with dummy required values
+#   eks      = values-eks.yaml + dummies for what eks-deploy.sh looks up
+#   defaults = values.yaml only, with dummy required values
 CHART=charts/pingboard
 KIND_ARGS=(--values "$CHART/values-kind.yaml" --set image.tag=lint
   --set-file elasticmq.config=queue/elasticmq.conf
   --set-file dashboard.indexHtml=dashboard/index.html
   --set-file dashboard.nginxConf=dashboard/nginx.conf
   --set-file target.indexHtml=target/index.html)
+EKS_ARGS=(--values "$CHART/values-eks.yaml" --set image.tag=lint
+  --set image.registry=registry.example --set config.sqsQueueUrl=https://sqs.example/q
+  --set database.host=db.example --set externalSecrets.rdsSecretArn=arn:lint
+  --set-file target.indexHtml=target/index.html)
 DEFAULT_ARGS=(--set image.tag=lint --set config.sqsQueueUrl=https://sqs.example/q)
-for variant in kind defaults; do
-  if [ "$variant" = kind ]; then args=("${KIND_ARGS[@]}"); else args=("${DEFAULT_ARGS[@]}"); fi
+# Schemas for custom resources (ExternalSecret, SecretStore) aren't in the
+# official Kubernetes set: the community CRDs-catalog has them. "default" =
+# the official ones first.
+CRD_SCHEMAS='https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+for variant in kind eks defaults; do
+  case "$variant" in
+    kind) args=("${KIND_ARGS[@]}") ;;
+    eks) args=("${EKS_ARGS[@]}") ;;
+    defaults) args=("${DEFAULT_ARGS[@]}") ;;
+  esac
   echo "  --> $variant"
   # helm lint: chart structure, template errors, Helm best practices.
   # --strict: warnings fail too.
@@ -94,7 +107,8 @@ for variant in kind defaults; do
   # Schemas are downloaded from GitHub on each run (needs internet).
   helm_run template pingboard "$CHART" --namespace pingboard "${args[@]}" |
     docker run --rm -i "$KUBECONFORM_IMAGE" \
-      -strict -summary -kubernetes-version "$KUBERNETES_VERSION" -
+      -strict -summary -kubernetes-version "$KUBERNETES_VERSION" \
+      -schema-location default -schema-location "$CRD_SCHEMAS" -
 done
 
 echo "==> [lint] Done."

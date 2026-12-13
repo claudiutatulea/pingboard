@@ -16,6 +16,7 @@ data:
   # ConfigMap values must be strings: `quote` turns 60 into "60".
   CHECK_INTERVAL_SECONDS: {{ .Values.config.checkIntervalSeconds | quote }}
   CHECK_TIMEOUT_SECONDS: {{ .Values.config.checkTimeoutSeconds | quote }}
+  AWS_DEFAULT_REGION: {{ .Values.aws.region | quote }}
 {{- if .Values.awsLocal.enabled }}
 ---
 # kind only: point boto3 at ElasticMQ, with dummy credentials (ElasticMQ
@@ -30,7 +31,6 @@ metadata:
     {{- include "pingboard.labels" (dict "name" "aws-local" "root" $) | nindent 4 }}
 data:
   AWS_ENDPOINT_URL_SQS: {{ .Values.awsLocal.endpointUrl | quote }}
-  AWS_DEFAULT_REGION: {{ .Values.awsLocal.region | quote }}
   AWS_ACCESS_KEY_ID: local
   AWS_SECRET_ACCESS_KEY: local
 {{- end }}

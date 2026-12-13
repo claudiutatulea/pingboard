@@ -1,0 +1,21 @@
+# EKS (infra/dev): database = RDS, queue = SQS, dashboard = S3 + CloudFront.
+# Used by scripts/eks-deploy.sh, which adds what's only known at deploy time
+# (looked up from Terraform outputs, never committed: some contain the account ID):
+#   image.registry, image.tag, config.sqsQueueUrl, database.host,
+#   externalSecrets.rdsSecretArn, and the target page (--set-file).
+
+image:
+  pullPolicy: IfNotPresent # pulled from ECR once per node, then cached
+
+aws:
+  region: eu-west-1
+
+database:
+  urlFromSecret: true # DATABASE_URL comes ready-made from External Secrets
+
+externalSecrets:
+  enabled: true
+
+# The dummy target stays: it's what we take down to test the alerts.
+target:
+  enabled: true

@@ -10,6 +10,10 @@ image:
 config:
   sqsQueueUrl: http://queue:9324/000000000000/check-results
 
+# Must match queue/elasticmq.conf: ElasticMQ answers in "its" region.
+aws:
+  region: eu-central-1
+
 awsLocal:
   enabled: true
 
