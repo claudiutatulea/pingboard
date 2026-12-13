@@ -2,8 +2,9 @@
 
 [![CI](https://github.com/claudiutatulea/pingboard/actions/workflows/ci.yml/badge.svg)](https://github.com/claudiutatulea/pingboard/actions/workflows/ci.yml)
 
-**Status:** phases 1–3 complete, phase 4 (Kubernetes) in progress: running on
-kind locally, EKS next. See [Progress](#progress).
+**Status:** phases 1–3 complete, phase 4 (Kubernetes) in progress: the app
+runs on kind locally and on EKS (RDS, SQS, per-pod IAM roles); public entry
+and autoscaling next. See [Progress](#progress).
 
 **Cost:** the AWS dev environment is created for a working session and
 destroyed afterwards: about $0.02/hour while up (about $0.25/hour once EKS is
@@ -50,7 +51,7 @@ kind cluster, with ElasticMQ standing in for SQS: only the endpoint URL changes.
 | 1 | Local stack in Docker Compose | ✅ Done |
 | 2 | GitHub Actions CI: lint, tests, image builds + scans, smoke test | ✅ Done |
 | 3 | Terraform on AWS: VPC, RDS, ECR, S3 + CloudFront, OIDC for CI | ✅ Done |
-| 4 | Kubernetes: kind locally, then EKS; Helm, autoscaling | 🚧 kind part done, EKS next |
+| 4 | Kubernetes: kind locally, then EKS; Helm, autoscaling | 🚧 Runs on kind and EKS; public entry + autoscaling next |
 | 5 | Lambda checkers in 3 regions, results via SQS | Planned |
 | 6 | Ansible: Prometheus + Grafana monitoring server | Planned |
 | 7 | Continuous delivery: auto-deploy on merge, staging + prod | Planned |
@@ -111,10 +112,19 @@ environment is **destroyed after every session** and recreated from nothing.
   schemas (catches typos that `helm lint` misses)
 - CI job that creates a kind cluster, installs the chart and runs the outage test
 
-**Next (EKS, AWS):** the EKS cluster in Terraform, images from ECR, RDS with its
-password synced by External Secrets Operator, SQS, one IAM role per component
-through EKS Pod Identity, an ALB behind CloudFront, and KEDA scaling the
-workers on queue depth.
+**Done (EKS, AWS):**
+- EKS cluster in Terraform: managed nodes, managed add-ons, access entries,
+  and an upgrade policy that avoids paying for extended support
+- The same Helm chart and the same CI-built images from ECR, with RDS and SQS
+  replacing the in-cluster database and queue
+- **EKS Pod Identity**: one IAM role per component (the checker may only send
+  to the queue, the worker only receive and delete, the API gets no AWS access),
+  verified by trying forbidden actions from inside each pod
+- The database password synced from AWS Secrets Manager by External Secrets
+  Operator, never stored in the repo or in Helm
+
+**Next:** an ALB behind CloudFront so the public dashboard reaches the API,
+KEDA scaling the workers on queue depth, and a one-command destroy/recreate drill.
 
 ### Phases 5–8: planned
 Checkers as Lambda functions in 3 AWS regions; Ansible configuring a Prometheus

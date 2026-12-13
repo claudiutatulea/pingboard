@@ -602,7 +602,7 @@ Part B — EKS (paid: ~$0.25/hour while up, destroyed after every session):
 - [x] 4. EKS cluster in `infra/dev`: control plane, managed node group
        (2 × t3.medium, **public subnets, no inbound from the internet**), add-ons,
        access entries for `kubectl`. Cluster + node IAM roles, each policy explained.
-- [ ] 5. App on EKS with `values-eks.yaml`: images from ECR, RDS with its
+- [x] 5. App on EKS with `values-eks.yaml`: images from ECR, RDS with its
        password synced from Secrets Manager by External Secrets Operator, real SQS
        queue (+ dead-letter queue) from Terraform. AWS access via EKS Pod Identity,
        one least-privilege role per component. First real database connection.
@@ -610,7 +610,7 @@ Part B — EKS (paid: ~$0.25/hour while up, destroyed after every session):
         ESO, vpc-cni), database reachable from the cluster
   - [x] 5b. Chart: ServiceAccounts, `values-eks.yaml`, ExternalSecret for the
         database URL; lint the EKS variant too
-  - [ ] 5c. `scripts/eks-deploy.sh` (ESO + chart); paid session: apply, deploy,
+  - [x] 5c. `scripts/eks-deploy.sh` (ESO + chart); paid session: apply, deploy,
         test end to end, destroy
 - [ ] 6. Public entry: AWS Load Balancer Controller (Ingress → ALB), CloudFront
        `/api/*` → ALB. The dashboard at pingboard.sodeep.link works end to end.
@@ -851,3 +851,27 @@ Design rules / decisions:
 - Lint: third variant `eks`; kubeconform validates ExternalSecret/SecretStore
   with schemas from the community CRDs-catalog. kind smoke test still passes.
   Chart version 0.2.0.
+
+### Step 5c — The app on EKS (2026-12-13)
+- `scripts/eks-deploy.sh`: reads the Terraform outputs and the account ID at
+  deploy time (nothing account-specific in the repo), checks that ECR has the
+  images for the commit (EKS runs what CI built and scanned; it never builds),
+  kubeconfig (captured: snap quirk), installs **External Secrets Operator**
+  (chart 2.15.0, pinned), then `helm upgrade --install` with `values-eks.yaml`.
+- Session: apply 14 min 18 s (60 resources), deploy ~1 min, destroy 6 min 52 s,
+  nothing left behind (incl. the RDS secret and both queues). Cost ≈ $0.25.
+- Everything worked the first time:
+  - vpc-cni with its own Pod Identity role: 0 restarts (the chicken-and-egg
+    risk from 5a didn't happen); credentials variables injected into aws-node.
+  - ExternalSecret `SecretSynced`: ESO read the RDS password via its role;
+    Secret `postgres` holds one key, `DATABASE_URL`.
+  - api connected to **RDS** at once (0 restarts), created the tables.
+  - Monitor `http://target:8080/` → UP after ~40 s through **real SQS** → RDS;
+    target scaled to 0 → one ALERT; back to 1 → RECOVERED.
+- **Least privilege verified from inside the pods** (boto3 probes):
+  - checker (role `pingboard-dev-checker`): receive, purge, read secrets,
+    list S3 buckets → all AccessDenied
+  - worker (role `pingboard-dev-worker`): send, purge, read secrets → all AccessDenied
+  - api: no AWS credentials at all, no Kubernetes API token mounted
+- Not yet: the public entry (the page at pingboard.sodeep.link still can't
+  reach the API) → step 6.
