@@ -112,13 +112,25 @@ data "aws_eks_addon_version" "default" {
 # Installed before the nodes: a node is only "Ready" once networking runs on it.
 #   vpc-cni:    gives every pod a real IP address from the VPC (kind: kindnet)
 #   kube-proxy: makes Service IPs work on each node
-#   eks-pod-identity-agent: hands AWS credentials to pods (used from step 5)
+#   eks-pod-identity-agent: hands AWS credentials to pods (pod-identity.tf)
 resource "aws_eks_addon" "before_nodes" {
   for_each = toset(["vpc-cni", "kube-proxy", "eks-pod-identity-agent"])
 
   cluster_name  = aws_eks_cluster.main.name
   addon_name    = each.key
   addon_version = data.aws_eks_addon_version.default[each.key].version
+
+  # vpc-cni only: its pods (service account aws-node) get their own role
+  # through Pod Identity, instead of the CNI policy sitting on the node role.
+  dynamic "pod_identity_association" {
+    for_each = each.key == "vpc-cni" ? [1] : []
+    content {
+      role_arn        = aws_iam_role.pod["vpc-cni"].arn
+      service_account = "aws-node"
+    }
+  }
+
+  depends_on = [aws_iam_role_policy_attachment.vpc_cni]
 }
 
 # coredns (DNS inside the cluster: "api" → the api Service) runs as normal
@@ -150,21 +162,18 @@ resource "aws_iam_role" "eks_node" {
   permissions_boundary = local.permissions_boundary
 }
 
-# The three policies every EKS node needs, all AWS-managed:
+# The two policies the nodes themselves need, both AWS-managed:
 #   AmazonEKSWorkerNodePolicy: join the cluster (describe the cluster and
 #     its own instance; nothing else)
 #   AmazonEC2ContainerRegistryPullOnly: pull images from ECR (read only: no
-#     push, no delete). Covers our images in step 5 and EKS's own add-on images.
-#   AmazonEKS_CNI_Policy: lets vpc-cni attach network interfaces and IPs to the
-#     node for its pods. Simplification: it really belongs to the vpc-cni pods
-#     (via Pod Identity), not the whole node; we revisit this in step 5.
-# These are the node's permissions, NOT the app's: our pods get their own,
-# narrower roles through Pod Identity in step 5.
+#     push, no delete). Covers our images and EKS's own add-on images.
+# The CNI policy (attach pod IPs) used to be here too; since step 5 only the
+# vpc-cni pods have it (pod-identity.tf). These are the node's permissions,
+# NOT the app's: our pods get their own, narrower roles through Pod Identity.
 resource "aws_iam_role_policy_attachment" "eks_node" {
   for_each = toset([
     "AmazonEKSWorkerNodePolicy",
     "AmazonEC2ContainerRegistryPullOnly",
-    "AmazonEKS_CNI_Policy",
   ])
 
   role       = aws_iam_role.eks_node.name

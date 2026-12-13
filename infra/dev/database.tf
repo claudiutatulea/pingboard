@@ -49,6 +49,21 @@ resource "aws_vpc_security_group_ingress_rule" "db_from_clients" {
   description                  = "Postgres from db-clients"
 }
 
+# The EKS nodes are database clients too: api and worker pods run there.
+# Ideally only those pods would wear the badge ("security groups for pods"),
+# but that needs instance types with trunk network interfaces, which t3
+# doesn't have. So the source is the cluster security group (all nodes, and
+# all pods on them). Still: only from inside our cluster, and the password
+# is still required.
+resource "aws_vpc_security_group_ingress_rule" "db_from_eks" {
+  security_group_id            = aws_security_group.db.id
+  referenced_security_group_id = aws_eks_cluster.main.vpc_config[0].cluster_security_group_id
+  ip_protocol                  = "tcp"
+  from_port                    = 5432
+  to_port                      = 5432
+  description                  = "Postgres from the EKS nodes and pods"
+}
+
 # Badge holders may open connections to the database, and only there (other
 # groups attached to the same resource can allow more: groups add up).
 resource "aws_vpc_security_group_egress_rule" "clients_to_db" {

@@ -606,6 +606,12 @@ Part B — EKS (paid: ~$0.25/hour while up, destroyed after every session):
        password synced from Secrets Manager by External Secrets Operator, real SQS
        queue (+ dead-letter queue) from Terraform. AWS access via EKS Pod Identity,
        one least-privilege role per component. First real database connection.
+  - [x] 5a. Terraform: SQS queue + DLQ, Pod Identity roles (checker, worker,
+        ESO, vpc-cni), database reachable from the cluster
+  - [ ] 5b. Chart: ServiceAccounts, `values-eks.yaml`, ExternalSecret for the
+        database URL; lint the EKS variant too
+  - [ ] 5c. `scripts/eks-deploy.sh` (ESO + chart); paid session: apply, deploy,
+        test end to end, destroy
 - [ ] 6. Public entry: AWS Load Balancer Controller (Ingress → ALB), CloudFront
        `/api/*` → ALB. The dashboard at pingboard.sodeep.link works end to end.
 - [ ] 7. Autoscaling: KEDA scales workers on SQS queue depth (1 → 5); flood the
@@ -791,3 +797,26 @@ Design rules / decisions:
   `out=$($(terraform output -raw eks_kubeconfig_command)); echo "$out"`.
 - `update-kubeconfig` switches the current kubectl context to EKS:
   `kubectl config current-context` before running plain kubectl commands.
+
+### Step 5a — AWS pieces for the app (2026-12-13; applied and tested in 5c)
+- `queue.tf`: SQS `pingboard-dev-check-results` + DLQ, same settings as
+  `elasticmq.conf` (visibility 30 s, 5 receives → DLQ). Encrypted with an
+  SQS-owned key (free). The DLQ accepts failures only from that queue.
+- `pod-identity.tf`: **EKS Pod Identity**, one role per component, linked to
+  (namespace, service account) by an association:
+  - `checker`: `sqs:SendMessage` on the results queue, nothing else
+  - `worker`: `sqs:ReceiveMessage` + `sqs:DeleteMessage` on it
+  - `eso` (External Secrets Operator): read the one RDS password secret
+  - `vpc-cni`: `AmazonEKS_CNI_Policy`, **moved off the node role** (step 4's
+    simplification fixed: only the aws-node pods have it now)
+  - the api gets no role: it never calls AWS
+  - Trust policies check the session tags EKS sets (`eks-cluster-arn`,
+    `kubernetes-namespace`, `kubernetes-service-account`): a role can only be
+    used by its own service account in our cluster, even if misassociated.
+- `database.tf`: Postgres allowed from the EKS cluster security group.
+  "Security groups for pods" (badge per pod) needs trunk network interfaces,
+  which t3 instances don't have, so the nodes as a whole are the clients.
+- New permissions checked with the IAM policy simulator first (PutRolePolicy
+  under the boundary, CreatePodIdentityAssociation, CreateQueue).
+- Plan: 60 resources (46 + 14). Not applied alone: 5c applies and tests it all
+  in one paid session.
