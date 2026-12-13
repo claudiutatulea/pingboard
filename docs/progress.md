@@ -599,7 +599,7 @@ Part A — kind on the VM (€0):
   - [x] 3c. CI job: kind cluster + chart + the Phase 1 test
 
 Part B — EKS (paid: ~$0.25/hour while up, destroyed after every session):
-- [ ] 4. EKS cluster in `infra/dev`: control plane, managed node group
+- [x] 4. EKS cluster in `infra/dev`: control plane, managed node group
        (2 × t3.medium, **public subnets, no inbound from the internet**), add-ons,
        access entries for `kubectl`. Cluster + node IAM roles, each policy explained.
 - [ ] 5. App on EKS with `values-eks.yaml`: images from ECR, RDS with its
@@ -752,3 +752,42 @@ Design rules / decisions:
   pod by default; `--tail=-1` = all of them.
 - Locally: passed in 1 min 28 s. The api pod restarted once at startup (Postgres
   not ready yet) and recovered by itself: no `depends_on` in Kubernetes.
+
+### Step 4 — EKS cluster: `infra/dev/eks.tf` (2026-12-13)
+- 14 new resources (dev stack now 46): cluster `pingboard-dev` (Kubernetes 1.37,
+  same as kind), managed node group 2 × t3.medium in the public subnets, 4
+  managed add-ons, 2 IAM roles, an access entry. Plain `aws_eks_*` resources,
+  no community module: every piece is visible.
+- **Control plane role** `pingboard-dev-eks-cluster`: trusted by
+  `eks.amazonaws.com` only; `AmazonEKSClusterPolicy` (network interfaces and
+  security groups in our VPC, describe EC2/ELB).
+- **Node role** `pingboard-dev-eks-node`: trusted by `ec2.amazonaws.com`;
+  `AmazonEKSWorkerNodePolicy` (join the cluster), `AmazonEC2ContainerRegistryPullOnly`
+  (pull only), `AmazonEKS_CNI_Policy` (attach pod IPs; really belongs to the
+  vpc-cni pods via Pod Identity: **to revisit in step 5**). Node permissions,
+  not the app's: pods get their own roles in step 5.
+- Both roles carry the PowerUserAccess boundary (required by TerraformCaller-Pingboard).
+  All EKS actions checked beforehand with the IAM policy simulator.
+- Add-on order: vpc-cni, kube-proxy, eks-pod-identity-agent **before** the
+  nodes (a node is Ready only once networking runs), coredns **after** (it
+  needs nodes to run on). Versions: the default for 1.37, looked up by a data source.
+- Access: `authentication_mode = "API"` (access entries, not the old
+  `aws-auth` ConfigMap), no hidden admin for the creator; an explicit access
+  entry gives the Terraform caller `AmazonEKSClusterAdminPolicy`.
+- API endpoint: private (nodes) + public (kubectl, still needs AWS credentials
+  and an access entry).
+- `upgrade_policy = STANDARD`: at the end of standard support EKS upgrades the
+  cluster instead of switching to extended support ($0.60/hour instead of $0.10).
+- Public subnets now `map_public_ip_on_launch = true`: without a NAT gateway a
+  public IP is the nodes' only way out. Verified inbound is closed: the node
+  security group's only inbound rule is "from itself".
+- Seen on the cluster: no control plane pods (AWS runs it); pods get real VPC
+  IPs (coredns 10.20.0.184) from vpc-cni; max 17 pods per t3.medium (IP limit).
+- Cost ~$0.21/hour for EKS (+ ~$0.02 rest of dev). Apply 11 min 12 s
+  (46 resources), destroy 6 min 49 s; nothing left behind (checked ENIs, IPs,
+  volumes, log groups).
+- Gotcha: the snap `aws` CLI silently did nothing for `update-kubeconfig` run
+  straight in the terminal (same quirk as Phase 3); run captured:
+  `out=$($(terraform output -raw eks_kubeconfig_command)); echo "$out"`.
+- `update-kubeconfig` switches the current kubectl context to EKS:
+  `kubectl config current-context` before running plain kubectl commands.

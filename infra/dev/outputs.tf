@@ -57,3 +57,13 @@ output "dashboard_distribution_id" {
   description = "CloudFront distribution ID (for cache invalidations)."
   value       = aws_cloudfront_distribution.dashboard.id
 }
+
+output "eks_cluster_name" {
+  description = "Name of the EKS cluster."
+  value       = aws_eks_cluster.main.name
+}
+
+output "eks_kubeconfig_command" {
+  description = "Adds the cluster to ~/.kube/config as context \"pingboard-dev\"."
+  value       = "aws eks update-kubeconfig --region ${var.aws_region} --name ${aws_eks_cluster.main.name} --alias ${aws_eks_cluster.main.name}"
+}
