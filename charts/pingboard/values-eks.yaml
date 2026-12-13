@@ -2,7 +2,8 @@
 # Used by scripts/eks-deploy.sh, which adds what's only known at deploy time
 # (looked up from Terraform outputs, never committed: some contain the account ID):
 #   image.registry, image.tag, config.sqsQueueUrl, database.host,
-#   externalSecrets.rdsSecretArn, and the target page (--set-file).
+#   externalSecrets.rdsSecretArn, targetGroupBinding.targetGroupArn,
+#   and the target page (--set-file).
 
 image:
   pullPolicy: IfNotPresent # pulled from ECR once per node, then cached

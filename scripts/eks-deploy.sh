@@ -18,6 +18,7 @@ cd "$(git rev-parse --show-toplevel)"
 REGION="eu-west-1"
 NS="pingboard"
 ESO_VERSION="2.15.0" # External Secrets Operator Helm chart, pinned
+LBC_VERSION="3.7.1"  # AWS Load Balancer Controller Helm chart, pinned
 TAG="${IMAGE_TAG:-$(git rev-parse HEAD)}"
 
 # Note on `out=$(aws ...)`: the snap-packaged aws CLI sometimes does nothing
@@ -30,6 +31,8 @@ CLUSTER="$(tf_out eks_cluster_name)"
 QUEUE_URL="$(tf_out results_queue_url)"
 DB_HOST="$(tf_out db_address)"
 DB_SECRET_ARN="$(tf_out db_master_secret_arn)"
+VPC_ID="$(tf_out vpc_id)"
+TARGET_GROUP_ARN="$(tf_out api_target_group_arn)"
 CONTEXT="$CLUSTER" # kubeconfig context name (--alias below)
 ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
 REGISTRY="$ACCOUNT.dkr.ecr.$REGION.amazonaws.com"
@@ -61,6 +64,19 @@ helm upgrade --install external-secrets external-secrets \
   --kube-context "$CONTEXT" --namespace external-secrets --create-namespace \
   --wait --timeout 5m
 
+# AWS Load Balancer Controller: here it only keeps the ALB target group
+# (Terraform's) filled with api pod IPs, through the TargetGroupBinding in our
+# chart. Its service account kube-system/aws-load-balancer-controller gets the
+# Pod Identity role pingboard-dev-aws-lbc. vpcId/region given explicitly so it
+# doesn't need to ask the EC2 metadata service.
+echo "==> [eks-deploy] AWS Load Balancer Controller $LBC_VERSION"
+helm upgrade --install aws-load-balancer-controller aws-load-balancer-controller \
+  --repo https://aws.github.io/eks-charts --version "$LBC_VERSION" \
+  --kube-context "$CONTEXT" --namespace kube-system \
+  --set clusterName="$CLUSTER" --set region="$REGION" --set vpcId="$VPC_ID" \
+  --set serviceAccount.name=aws-load-balancer-controller \
+  --wait --timeout 5m
+
 echo "==> [eks-deploy] Pingboard $TAG"
 helm upgrade --install pingboard charts/pingboard \
   --kube-context "$CONTEXT" --namespace "$NS" --create-namespace \
@@ -70,10 +86,12 @@ helm upgrade --install pingboard charts/pingboard \
   --set config.sqsQueueUrl="$QUEUE_URL" \
   --set database.host="$DB_HOST" \
   --set externalSecrets.rdsSecretArn="$DB_SECRET_ARN" \
+  --set targetGroupBinding.targetGroupArn="$TARGET_GROUP_ARN" \
   --set-file target.indexHtml=target/index.html \
   --wait --timeout 5m \
   "$@"
 
 echo "==> [eks-deploy] Done:"
-k -n "$NS" get externalsecret
+k -n "$NS" get externalsecret,targetgroupbinding
 k -n "$NS" get pods -o wide
+echo "API through CloudFront: $(tf_out api_url)status"

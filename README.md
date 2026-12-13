@@ -3,8 +3,8 @@
 [![CI](https://github.com/claudiutatulea/pingboard/actions/workflows/ci.yml/badge.svg)](https://github.com/claudiutatulea/pingboard/actions/workflows/ci.yml)
 
 **Status:** phases 1–3 complete, phase 4 (Kubernetes) in progress: the app
-runs on kind locally and on EKS (RDS, SQS, per-pod IAM roles); public entry
-and autoscaling next. See [Progress](#progress).
+runs on kind locally and on EKS (RDS, SQS, per-pod IAM roles), and the public
+dashboard reaches it through CloudFront and an ALB; autoscaling next. See [Progress](#progress).
 
 **Cost:** the AWS dev environment is created for a working session and
 destroyed afterwards: about $0.02/hour while up (about $0.25/hour once EKS is
@@ -51,7 +51,7 @@ kind cluster, with ElasticMQ standing in for SQS: only the endpoint URL changes.
 | 1 | Local stack in Docker Compose | ✅ Done |
 | 2 | GitHub Actions CI: lint, tests, image builds + scans, smoke test | ✅ Done |
 | 3 | Terraform on AWS: VPC, RDS, ECR, S3 + CloudFront, OIDC for CI | ✅ Done |
-| 4 | Kubernetes: kind locally, then EKS; Helm, autoscaling | 🚧 Runs on kind and EKS; public entry + autoscaling next |
+| 4 | Kubernetes: kind locally, then EKS; Helm, autoscaling | 🚧 Runs on kind and EKS, public end to end; autoscaling next |
 | 5 | Lambda checkers in 3 regions, results via SQS | Planned |
 | 6 | Ansible: Prometheus + Grafana monitoring server | Planned |
 | 7 | Continuous delivery: auto-deploy on merge, staging + prod | Planned |
@@ -122,9 +122,12 @@ environment is **destroyed after every session** and recreated from nothing.
   verified by trying forbidden actions from inside each pod
 - The database password synced from AWS Secrets Manager by External Secrets
   Operator, never stored in the repo or in Helm
+- **Public entry:** CloudFront sends `/api/*` to an ALB that only accepts
+  CloudFront's IP ranges; the AWS Load Balancer Controller keeps the ALB's
+  target group filled with the API pods, using a custom policy that can only
+  register targets in that one group
 
-**Next:** an ALB behind CloudFront so the public dashboard reaches the API,
-KEDA scaling the workers on queue depth, and a one-command destroy/recreate drill.
+**Next:** KEDA scaling the workers on queue depth, and a one-command destroy/recreate drill.
 
 ### Phases 5–8: planned
 Checkers as Lambda functions in 3 AWS regions; Ansible configuring a Prometheus
@@ -153,7 +156,7 @@ on merge; and finally chaos testing to prove the alerting works.
 | `target/` | Dummy site to monitor (stop it to simulate an outage) |
 | `queue/` | ElasticMQ config (local SQS stand-in) |
 | `infra/` | Terraform stacks: `bootstrap`, `shared`, `dev` |
-| `charts/pingboard/` | Helm chart, with `values-kind.yaml` (EKS values next) |
+| `charts/pingboard/` | Helm chart, with `values-kind.yaml` and `values-eks.yaml` |
 | `k8s/` | kind cluster definition |
 | `scripts/` | Every CI and ops step as a script: lint, test, build, scan, publish, deploy, smoke tests, checks |
 | `.github/` | CI workflow and Dependabot config |

@@ -11,6 +11,7 @@
 #   pingboard-dev-worker   pingboard/worker                        receive + delete from it
 #   pingboard-dev-eso      external-secrets/external-secrets       read the database secret
 #   pingboard-dev-vpc-cni  kube-system/aws-node                    attach pod IPs to nodes
+#   pingboard-dev-aws-lbc  kube-system/aws-load-balancer-controller  register api pods in the ALB target group
 #
 # The api gets no role at all: it never talks to AWS.
 
@@ -20,6 +21,7 @@ locals {
     worker  = { namespace = "pingboard", service_account = "worker" }
     eso     = { namespace = "external-secrets", service_account = "external-secrets" }
     vpc-cni = { namespace = "kube-system", service_account = "aws-node" }
+    aws-lbc = { namespace = "kube-system", service_account = "aws-load-balancer-controller" }
   }
 }
 
@@ -92,11 +94,43 @@ data "aws_iam_policy_document" "eso" {
   }
 }
 
+# AWS Load Balancer Controller: it can create and delete whole load balancers,
+# and its official IAM policy allows all of that. We only use it to keep our
+# ALB's target group up to date (TargetGroupBinding; Terraform owns the ALB),
+# so it gets only that: read-only Describe calls (it looks up the target
+# group, the VPC, the pods' network interfaces), and (de)registering targets
+# in our one target group. It can't create, change or delete anything else.
+data "aws_iam_policy_document" "aws_lbc" {
+  statement {
+    sid = "ReadOnlyLookups"
+    actions = [
+      "elasticloadbalancing:DescribeLoadBalancers",
+      "elasticloadbalancing:DescribeListeners",
+      "elasticloadbalancing:DescribeTargetGroups",
+      "elasticloadbalancing:DescribeTargetHealth",
+      "elasticloadbalancing:DescribeTags",
+      "ec2:DescribeVpcs",
+      "ec2:DescribeSubnets",
+      "ec2:DescribeSecurityGroups",
+      "ec2:DescribeInstances",
+      "ec2:DescribeNetworkInterfaces",
+      "ec2:DescribeAvailabilityZones",
+    ]
+    resources = ["*"] # Describe calls can't be limited to resources
+  }
+  statement {
+    sid       = "RegisterApiPods"
+    actions   = ["elasticloadbalancing:RegisterTargets", "elasticloadbalancing:DeregisterTargets"]
+    resources = [aws_lb_target_group.api.arn]
+  }
+}
+
 resource "aws_iam_role_policy" "pod" {
   for_each = {
     checker = data.aws_iam_policy_document.checker.json
     worker  = data.aws_iam_policy_document.worker.json
     eso     = data.aws_iam_policy_document.eso.json
+    aws-lbc = data.aws_iam_policy_document.aws_lbc.json
   }
 
   name   = "${local.name}-${each.key}"

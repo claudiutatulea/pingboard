@@ -612,8 +612,10 @@ Part B — EKS (paid: ~$0.25/hour while up, destroyed after every session):
         database URL; lint the EKS variant too
   - [x] 5c. `scripts/eks-deploy.sh` (ESO + chart); paid session: apply, deploy,
         test end to end, destroy
-- [ ] 6. Public entry: AWS Load Balancer Controller (Ingress → ALB), CloudFront
-       `/api/*` → ALB. The dashboard at pingboard.sodeep.link works end to end.
+- [x] 6. Public entry: ALB created by Terraform, filled with the api pods by the
+       AWS Load Balancer Controller (TargetGroupBinding); CloudFront `/api/*` →
+       ALB. The dashboard at pingboard.sodeep.link works end to end.
+       (Changed from "Ingress → ALB", see design rules.)
 - [ ] 7. Autoscaling: KEDA scales workers on SQS queue depth (1 → 5); flood the
        queue and watch.
 - [ ] 8. Drill: destroy → apply the whole dev stack incl. EKS + one deploy script;
@@ -630,9 +632,12 @@ Design rules / decisions:
 - **Terraform builds AWS, Helm installs into the cluster.** No Terraform Helm
   provider (avoids a provider chicken-and-egg between cluster and its contents).
 - **One chart, two values files** (kind, EKS): the same manifests everywhere.
-- **Destroy order**: the ALB is created by a controller inside the cluster, so
-  Terraform doesn't know it. Uninstall the app before `terraform destroy`, or an
-  orphaned ALB blocks deleting the VPC. The teardown script does this.
+- **Terraform owns the ALB** (decided at step 6; the plan was an Ingress, where
+  the controller creates the ALB from inside the cluster). With an Ingress,
+  CloudFront would need a second apply to learn the ALB's address, and an ALB
+  Terraform doesn't know blocks deleting the VPC unless a teardown script removes
+  it first. With a TargetGroupBinding the controller only registers pod IPs,
+  needs far fewer permissions, and `terraform destroy` stays the whole teardown.
 - **Nodes in public subnets (option A)** for dev: no inbound rules, outbound
   internet for the checker and public images, no NAT ($0.048/hour + $0.048/GB).
   Private nodes behind NAT (option B) is the production pattern: revisit for
@@ -875,3 +880,33 @@ Design rules / decisions:
   - api: no AWS credentials at all, no Kubernetes API token mounted
 - Not yet: the public entry (the page at pingboard.sodeep.link still can't
   reach the API) → step 6.
+
+### Step 6 — Public entry: CloudFront `/api/*` → ALB → api pods (2026-12-14)
+- `infra/dev/alb.tf`: an **ALB owned by Terraform** in the public subnets. Its
+  security group accepts port 80 **only from CloudFront** (the AWS-managed
+  prefix list `com.amazonaws.global.cloudfront.origin-facing`) and sends only to
+  port 8000 on the cluster. Target group of type `ip` (traffic goes straight to
+  pod IPs), health check `/health`.
+- `infra/dev/frontend.tf`: CloudFront gets a second origin (the ALB) for
+  `/api/*`: caching disabled (status must be live), all methods, all viewer
+  headers except Host. A 4-line **CloudFront Function** strips the `/api`
+  prefix (`/api/status` → `/status`), so the page calls its own hostname: no
+  CORS, the same page works locally behind nginx and in AWS.
+- CloudFront → ALB is plain HTTP (viewers only ever see HTTPS). Production would
+  put a certificate on the ALB under its own name → Phase 7.
+- **AWS Load Balancer Controller** (chart 3.7.1, pinned, installed by
+  `eks-deploy.sh`) used only for a **TargetGroupBinding** (new chart template):
+  it keeps the target group filled with the IPs of the pods behind the `api`
+  Service as they restart or scale. Its role `pingboard-dev-aws-lbc` is a custom
+  least-privilege policy: read-only Describe calls + register/deregister targets
+  in **our one target group**. (The official policy can create and delete any
+  load balancer and change security groups.)
+- Session: apply + deploy, then **the dashboard at https://pingboard.sodeep.link
+  worked end to end**: 3 monitors added from the browser, checked through SQS,
+  stored in RDS. Apply 11 min 24 s (71 resources), deploy ~1.5 min, destroy
+  6 min 44 s; nothing left behind (no load balancer, target group, security
+  group or ENI either). Cost ≈ $0.30.
+- Not checked this session (moved to the start of the step 7 session): the
+  controller logs for `AccessDenied` (a Describe call missing from the narrow
+  policy wouldn't stop registration), target health in the ALB, the ALB refusing
+  direct access (only CloudFront may reach it), the outage test from the browser.
