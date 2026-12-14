@@ -1061,7 +1061,7 @@ Plan:
        region instead of flapping; the ALERT line names the region. The checker
        pod reports its region from an env var (`local` in Compose/kind). Tests;
        Compose and kind smoke tests still pass.
-- [ ] 2. The checker as a Lambda function (€0): `run_round` becomes one shared
+- [x] 2. The checker as a Lambda function (€0): `run_round` becomes one shared
        function; the pod loops over it every 60 s, a new Lambda handler calls it
        once per invocation. `scripts/build-lambda.sh` builds the zip (the code +
        its pure-Python dependencies). Unit tests; invoke the handler locally
@@ -1128,3 +1128,36 @@ Design rules / decisions:
   indexes at API startup, no data lost.
 - `/status` still shows each monitor's latest result from any region; a
   per-region view comes with the 3 regions (step 4).
+
+### Step 2 — The checker as a Lambda function, tested locally (2026-12-15)
+- `run_round()` (`jobs/app/checker.py`) is the one shared "check every monitor
+  once" function: the pod calls it in a loop, the new
+  `jobs/app/lambda_handler.py` once per invocation. It now returns how many
+  monitors it checked (None if the API couldn't be reached); the handler then
+  raises, so a failed round counts as an error in Lambda's metrics.
+- The handler sends its own region (`AWS_REGION`, set by Lambda) with every
+  result, and creates its SQS client for the **queue's** region (`SQS_REGION`):
+  by default a client in us-east-1 would talk to us-east-1, not to the queue in
+  eu-west-1. The client is created once per execution environment (cold start)
+  and reused by later invocations (warm starts).
+- Logging fix (`common.py`): Lambda's runtime installs its own log handler
+  first, so `logging.basicConfig` did nothing and the level stayed at WARNING:
+  the UP/DOWN lines would have vanished. Now the level is set explicitly.
+- `scripts/build-lambda.sh` → `build/lambda/checker.zip` (492 KB): our 5 checker
+  files + httpx2 and its pure-Python dependencies (`jobs/requirements-lambda.txt`;
+  no boto3: Lambda's runtime has it). **Reproducible**: fixed timestamps, sorted
+  entries, no .pyc, so two builds of the same code are byte-identical (checked);
+  Terraform will redeploy only when the zip's hash changes.
+- `scripts/lambda-local-test.sh`: the zip in AWS's official Lambda image
+  (`public.ecr.aws/lambda/python:3.14`: the real runtime, Python 3.14.11, boto3
+  1.43, plus the Runtime Interface Emulator that accepts invocations over HTTP),
+  on the Compose network, pretending to run in us-east-1 with the queue in
+  another region. Invoked once → `{"region": "us-east-1", "checked": 10}`, UP/DOWN
+  lines in Lambda's log format, the result saved by the worker. Passed.
+- Tests: 4 new (run_round sends one result per monitor with its region; returns
+  None when the API is down; the handler reports its region; the handler fails
+  the invocation when the API is down). 28 pass.
+- CI: new job **Lambda package**: Compose up, then `lambda-local-test.sh`.
+- shellcheck 0.12 quirk: a script *ending* in an unconditional `exit 1` after a
+  loop that can `exit 0` made it report the trap's cleanup function as "never
+  invoked". Restructured: break out of the loop, decide once at the end.
