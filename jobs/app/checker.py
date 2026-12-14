@@ -6,6 +6,9 @@ Config (environment variables, all required):
   SQS_QUEUE_URL           where to send results
   CHECK_INTERVAL_SECONDS  time between rounds
   CHECK_TIMEOUT_SECONDS   per-URL timeout
+Optional:
+  CHECK_REGION            where the checks run from, sent with every result
+                          (default "local"; the Lambda checkers send their AWS region)
 boto3 additionally reads AWS_DEFAULT_REGION, AWS_ENDPOINT_URL_SQS and credentials
 from the environment by itself.
 """
@@ -30,7 +33,7 @@ def fetch_monitors(api_url: str) -> list[dict]:
     return response.json()
 
 
-def run_round(api_url: str, queue_url: str, timeout: float, sqs) -> None:
+def run_round(api_url: str, queue_url: str, timeout: float, sqs, region: str = "local") -> None:
     try:
         monitors = fetch_monitors(api_url)
     except httpx2.HTTPError as exc:
@@ -45,6 +48,7 @@ def run_round(api_url: str, queue_url: str, timeout: float, sqs) -> None:
         message = {
             "monitor_id": monitor["id"],
             "url": monitor["url"],
+            "region": region,
             "checked_at": datetime.now(UTC).isoformat(),
             **result,
         }
@@ -65,15 +69,16 @@ def main() -> None:
     queue_url = os.environ["SQS_QUEUE_URL"]
     interval = float(os.environ["CHECK_INTERVAL_SECONDS"])
     timeout = float(os.environ["CHECK_TIMEOUT_SECONDS"])
+    region = os.environ.get("CHECK_REGION", "local")
 
     install_stop_handlers(log)
 
     sqs = boto3.client("sqs")
-    log.info("Starting: every %ss, api=%s, queue=%s", interval, api_url, queue_url)
+    log.info("Starting: every %ss, region=%s, api=%s, queue=%s", interval, region, api_url, queue_url)
 
     while not stop.is_set():
         started = time.monotonic()
-        run_round(api_url, queue_url, timeout, sqs)
+        run_round(api_url, queue_url, timeout, sqs, region)
         # Sleep for the rest of the interval, but wake up at once if asked to stop.
         # (Event.wait is used instead of time.sleep exactly for that.)
         stop.wait(max(0.0, interval - (time.monotonic() - started)))

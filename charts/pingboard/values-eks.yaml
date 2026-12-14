@@ -11,6 +11,9 @@ image:
 aws:
   region: eu-west-1
 
+config:
+  checkRegion: eu-west-1 # the checker pod runs in the cluster's region
+
 database:
   urlFromSecret: true # DATABASE_URL comes ready-made from External Secrets
 

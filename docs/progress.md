@@ -1051,3 +1051,80 @@ Design rules / decisions:
     or a reloader, would be needed for long-running environments).
   - KEDA 2.21 is tested up to Kubernetes 1.36; we run 1.37 (works; CI watches).
   - Pinned tool and chart versions need manual updates.
+
+## Phase 5 — Lambda checkers in 3 regions
+
+Plan:
+- [x] 1. Region-aware results (app, €0): `checks.region` column; the worker
+       decides up/down **per monitor and region** (the previous result from the
+       same region), so a site down from one region only alerts once for that
+       region instead of flapping; the ALERT line names the region. The checker
+       pod reports its region from an env var (`local` in Compose/kind). Tests;
+       Compose and kind smoke tests still pass.
+- [ ] 2. The checker as a Lambda function (€0): `run_round` becomes one shared
+       function; the pod loops over it every 60 s, a new Lambda handler calls it
+       once per invocation. `scripts/build-lambda.sh` builds the zip (the code +
+       its pure-Python dependencies). Unit tests; invoke the handler locally
+       against Compose; CI builds and tests the zip.
+- [ ] 3. One region on AWS (paid session, ~$0.27/hour as before): a Terraform
+       **module** `infra/modules/checker-region` (Lambda function, its log group
+       with 7-day retention, an **EventBridge Scheduler** schedule `rate(1 minute)`),
+       used once for eu-west-1. IAM: the function's execution role (write its
+       logs, send to the queue: nothing else) and the scheduler's role (invoke
+       the checker functions: nothing else). The checker pod is switched off on
+       EKS. A **public target** for the Lambdas to monitor: `/target/` on our
+       domain via CloudFront → ALB → the target pods (`http://target:8080/` only
+       exists inside the cluster).
+- [ ] 4. Three regions: the module used 3 times with **provider aliases**
+       (eu-west-1 Ireland, us-east-1 N. Virginia, ap-southeast-1 Singapore), all
+       sending to the one queue in eu-west-1. Outage test: the target down →
+       one ALERT per region.
+- [ ] 5. Drill: `dev-up.sh` / `dev-down.sh` cover it all; `check-dev.sh` checks
+       results arrive from all 3 regions. Time it.
+
+Out of scope: alert e-mails (SNS/SES: Phase 8, with chaos testing), "down only
+if N regions agree" (a product rule; the per-region data makes it possible
+later), Lambda deploys from CI (Phase 7).
+
+Done when: the dashboard's monitors are checked every minute from 3 continents,
+results flow through SQS to the workers on EKS, an outage alerts per region,
+and it all goes up and down with dev-up / dev-down.
+
+Design rules / decisions:
+- **The Lambdas read the monitor list from the public API**
+  (`https://pingboard.sodeep.link/api/monitors`), like any outside client:
+  functions in other regions can't reach our VPC, and the API is public anyway.
+- **Zip package, not a container image**: the dependencies are pure Python, so a
+  zip works on Lambda as is; an image would have to be copied to ECR in every
+  region.
+- **Log groups created by Terraform, with retention**: otherwise Lambda creates
+  them itself, they keep logs forever, and they survive `terraform destroy`
+  (leftovers that cost money).
+- **EventBridge Scheduler** rather than the older EventBridge rules: AWS's
+  recommended service for schedules; it invokes the function through an IAM
+  role (one more least-privilege role to explain).
+- Cost: Lambda (3 regions × 1 invocation/minute ≈ 130,000/month even if left
+  on) and Scheduler stay inside their free tiers; logs a few MB. Phase 5 adds
+  ~$0 to the EKS session cost.
+
+### Step 1 — Region-aware results (2026-12-15)
+- Schema (`api/app/schema.sql`, applied by the API at startup):
+  `ALTER TABLE checks ADD COLUMN IF NOT EXISTS region TEXT NOT NULL DEFAULT 'local'`
+  (existing rows become `local`). The unique index is now
+  `(monitor_id, region, checked_at)`: the same instant from two regions is two
+  results, a duplicate delivery from one region is still ignored. A separate
+  `(monitor_id, checked_at)` index serves the API's "newest first" queries.
+- Worker: compares a result with the **previous result from the same region**.
+  ALERT / RECOVERED lines name the region ("is DOWN from ap-southeast-1").
+  Messages without a region (sent before this change) count as `local`.
+- Checker: sends `region` with every result, from the optional `CHECK_REGION`
+  (default `local`; on EKS `eu-west-1` via the chart's `config.checkRegion`).
+  API: each check in `/monitors/{id}/checks` includes its region.
+- Tests: 4 new worker tests (regions judged separately; down everywhere → one
+  ALERT per region; same instant from 2 regions = 2 rows; no region = local),
+  1 API test. 24 pass. Compose (48 s) and kind (1 min 32 s) smoke tests pass.
+- Upgrade in place, checked twice: the test database (created 2026-12-04) and
+  the kind cluster's database (43,980 checks) both got the column and the new
+  indexes at API startup, no data lost.
+- `/status` still shows each monitor's latest result from any region; a
+  per-region view comes with the 3 regions (step 4).

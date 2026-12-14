@@ -62,3 +62,11 @@ def test_status_shows_latest_result(client):
     assert by_name["Checked"]["is_up"] is True
     assert by_name["Checked"]["response_ms"] == 95
     assert by_name["Never checked"]["is_up"] is None
+
+
+def test_checks_include_region(client):
+    create(client)
+    store.add_check(1, status_code=200, response_ms=40, is_up=True, region="us-east-1")
+    store.add_check(1, status_code=200, response_ms=30, is_up=True)
+
+    assert [c["region"] for c in client.get("/monitors/1/checks").json()] == ["local", "us-east-1"]

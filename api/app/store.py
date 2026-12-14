@@ -71,15 +71,17 @@ def delete_monitor(monitor_id: int) -> bool:
         return cur.rowcount == 1
 
 
-def add_check(monitor_id: int, status_code: int | None, response_ms: int | None, is_up: bool) -> Check:
+def add_check(
+    monitor_id: int, status_code: int | None, response_ms: int | None, is_up: bool, region: str = "local"
+) -> Check:
     """Used by tests; the worker (step 6) writes checks with its own copy of this INSERT."""
     with _conn() as conn:
         cur = conn.cursor(row_factory=class_row(Check))
         return cur.execute(
-            """INSERT INTO checks (monitor_id, status_code, response_ms, is_up)
-               VALUES (%s, %s, %s, %s)
-               RETURNING id, monitor_id, checked_at, status_code, response_ms, is_up""",
-            (monitor_id, status_code, response_ms, is_up),
+            """INSERT INTO checks (monitor_id, region, status_code, response_ms, is_up)
+               VALUES (%s, %s, %s, %s, %s)
+               RETURNING id, monitor_id, region, checked_at, status_code, response_ms, is_up""",
+            (monitor_id, region, status_code, response_ms, is_up),
         ).fetchone()
 
 
@@ -88,7 +90,7 @@ def list_checks(monitor_id: int, limit: int) -> list[Check]:
     with _conn() as conn:
         cur = conn.cursor(row_factory=class_row(Check))
         return cur.execute(
-            """SELECT id, monitor_id, checked_at, status_code, response_ms, is_up
+            """SELECT id, monitor_id, region, checked_at, status_code, response_ms, is_up
                FROM checks WHERE monitor_id = %s
                ORDER BY checked_at DESC, id DESC LIMIT %s""",
             (monitor_id, limit),
