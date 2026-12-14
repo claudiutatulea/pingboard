@@ -78,7 +78,21 @@ checker:
     limits: { memory: 128Mi }
 
 worker:
+  # A fixed number of workers, used only when autoscaling is off.
   replicas: 3
+  # KEDA (Kubernetes Event-Driven Autoscaling) sets the number of workers from
+  # the queue depth: replicas = messages waiting / messagesPerReplica, rounded
+  # up, kept between min and max. Needs KEDA in the cluster (kind-deploy.sh and
+  # eks-deploy.sh install it).
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 5
+    # The HPA asks KEDA for the queue depth every 15 s (Kubernetes' default).
+    messagesPerReplica: 100
+    # Scale down only after the queue has been short for this long (Kubernetes'
+    # default is 5 minutes; shorter here so a test shows it within a session).
+    scaleDownStabilizationSeconds: 60
   resources:
     requests: { cpu: 20m, memory: 64Mi }
     limits: { memory: 128Mi }

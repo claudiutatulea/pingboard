@@ -1,0 +1,92 @@
+{{- if .Values.worker.autoscaling.enabled }}
+{{- $a := .Values.worker.autoscaling }}
+# Autoscaling the workers on queue depth, with KEDA.
+#
+# KEDA runs in its own namespace (installed by the deploy scripts). For each
+# ScaledObject it creates a normal HorizontalPodAutoscaler (HPA) for the worker
+# Deployment, and serves it the queue depth as an "external metric". The HPA
+# does the actual scaling: desired workers = messages / messagesPerReplica,
+# rounded up, between minReplicas and maxReplicas.
+#
+# Who reads the queue depth: the KEDA operator, not the workers. So KEDA needs
+# its own (read-only) access to the queue: the TriggerAuthentication below.
+{{- if .Values.awsLocal.enabled }}
+# kind only: dummy credentials for ElasticMQ (it ignores them, but KEDA's AWS
+# client refuses to run without some). A Secret, because KEDA reads credentials
+# only from Secrets.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: keda-aws-local
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pingboard.labels" (dict "name" "keda-aws-local" "root" $) | nindent 4 }}
+type: Opaque
+stringData:
+  AWS_ACCESS_KEY_ID: local
+  AWS_SECRET_ACCESS_KEY: local
+---
+{{- end }}
+# How KEDA authenticates to AWS when it reads this queue.
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: worker-queue
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pingboard.labels" (dict "name" "worker-queue" "root" $) | nindent 4 }}
+spec:
+  {{- if .Values.awsLocal.enabled }}
+  secretTargetRef:
+    - parameter: awsAccessKeyID
+      name: keda-aws-local
+      key: AWS_ACCESS_KEY_ID
+    - parameter: awsSecretAccessKey
+      name: keda-aws-local
+      key: AWS_SECRET_ACCESS_KEY
+  {{- else }}
+  # EKS: KEDA uses its own credentials (identityOwner "keda", the default):
+  # the Pod Identity role of its keda-operator ServiceAccount, which may only
+  # read this queue's attributes (infra/dev/pod-identity.tf).
+  podIdentity:
+    provider: aws
+  {{- end }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: worker
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "pingboard.labels" (dict "name" "worker" "root" $) | nindent 4 }}
+spec:
+  scaleTargetRef:
+    name: worker # the Deployment
+  minReplicaCount: {{ $a.minReplicas }}
+  maxReplicaCount: {{ $a.maxReplicas }}
+  # No pollingInterval: with minReplicaCount >= 1 the HPA itself asks KEDA for
+  # the queue depth (every 15 s). pollingInterval only matters for scaling
+  # from and to 0, which we don't do: a worker always waits for results.
+  advanced:
+    # Passed on to the HPA KEDA creates. Scale up at once, scale down only
+    # after the queue has been short for a while (avoids flapping).
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: {{ $a.scaleDownStabilizationSeconds }}
+  triggers:
+    - type: aws-sqs-queue
+      authenticationRef:
+        name: worker-queue
+      metadata:
+        # KEDA's metadata values are all strings: hence `quote`.
+        queueURL: {{ .Values.config.sqsQueueUrl | quote }}
+        # Counted: messages waiting + messages being processed ("in flight").
+        queueLength: {{ $a.messagesPerReplica | quote }}
+        awsRegion: {{ .Values.aws.region | quote }}
+        {{- if .Values.awsLocal.enabled }}
+        # KEDA runs in another namespace: it needs the queue Service's full
+        # DNS name (<service>.<namespace>.svc.cluster.local).
+        awsEndpoint: "http://queue.{{ .Release.Namespace }}.svc.cluster.local:9324"
+        {{- end }}
+{{- end }}

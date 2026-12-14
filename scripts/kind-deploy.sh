@@ -14,6 +14,7 @@ CLUSTER="pingboard"
 NS="${NAMESPACE:-pingboard}"
 ENV_FILE="${ENV_FILE:-.env}"
 CONTEXT="kind-$CLUSTER" # never touch another cluster (e.g. EKS) by accident
+KEDA_VERSION="2.21.1" # KEDA Helm chart, pinned (same as eks-deploy.sh)
 k() { kubectl --context "$CONTEXT" "$@"; }
 
 # Image tag = the git commit, so a new commit = a new tag = Kubernetes rolls out
@@ -38,6 +39,15 @@ echo "==> [kind-deploy] Images $TAG: build and load into the kind nodes"
 # every node's containerd (hence imagePullPolicy: Never in values-kind.yaml).
 IMAGE_TAG="$TAG" bash scripts/build-docker.sh
 kind load docker-image "pingboard-api:$TAG" "pingboard-jobs:$TAG" --name "$CLUSTER"
+
+# KEDA scales the workers on queue depth (the chart's ScaledObject). Cluster-
+# wide, in its own namespace, installed once per cluster: like a database
+# server, then each app brings its own ScaledObjects. Must be there before the
+# chart, which uses KEDA's object types (CRDs).
+echo "==> [kind-deploy] KEDA $KEDA_VERSION"
+helm upgrade --install keda keda --repo https://kedacore.github.io/charts \
+  --version "$KEDA_VERSION" --kube-context "$CONTEXT" \
+  --namespace keda --create-namespace --wait --timeout 5m
 
 echo "==> [kind-deploy] helm upgrade --install"
 # --set-file puts a file's content into a value: the chart gets the same

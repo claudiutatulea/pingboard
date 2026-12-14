@@ -24,10 +24,10 @@ if ! command -v ruff >/dev/null; then
 fi
 
 echo "==> [lint] ruff check (Python lint rules, see ruff.toml)"
-ruff check api jobs
+ruff check api jobs scripts
 
-echo "==> [lint] ruff format --check (Python formatting; fix with: ruff format api jobs)"
-ruff format --check api jobs
+echo "==> [lint] ruff format --check (Python formatting; fix with: ruff format api jobs scripts)"
+ruff format --check api jobs scripts
 
 echo "==> [lint] hadolint (Dockerfile best practices)"
 for dockerfile in api/Dockerfile jobs/Dockerfile; do

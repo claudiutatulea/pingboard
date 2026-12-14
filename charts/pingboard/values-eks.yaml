@@ -17,6 +17,11 @@ database:
 externalSecrets:
   enabled: true
 
+# KEDA scales the workers on the queue depth (1 to 5).
+worker:
+  autoscaling:
+    enabled: true
+
 # The dummy target stays: it's what we take down to test the alerts.
 target:
   enabled: true

@@ -57,7 +57,11 @@ metadata:
   labels:
     {{- include "pingboard.labels" (dict "name" "worker" "root" $) | nindent 4 }}
 spec:
+  # With autoscaling, KEDA owns the replica count: leave the field out, or
+  # every `helm upgrade` would reset it to a fixed number.
+  {{- if not .Values.worker.autoscaling.enabled }}
   replicas: {{ .Values.worker.replicas }}
+  {{- end }}
   selector:
     matchLabels:
       {{- include "pingboard.selectorLabels" (dict "name" "worker" "root" $) | nindent 6 }}

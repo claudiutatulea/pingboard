@@ -17,6 +17,11 @@ aws:
 awsLocal:
   enabled: true
 
+# KEDA scales the workers on the queue depth (1 to 5).
+worker:
+  autoscaling:
+    enabled: true
+
 postgres:
   enabled: true
 

@@ -618,6 +618,10 @@ Part B — EKS (paid: ~$0.25/hour while up, destroyed after every session):
        (Changed from "Ingress → ALB", see design rules.)
 - [ ] 7. Autoscaling: KEDA scales workers on SQS queue depth (1 → 5); flood the
        queue and watch.
+  - [x] 7a. KEDA + ScaledObject in the chart, flood tool; tested on kind (ElasticMQ)
+  - [ ] 7b. KEDA's Pod Identity role (read queue depth only), KEDA in
+        `eks-deploy.sh`; paid session: flood real SQS, plus the checks left over
+        from step 6
 - [ ] 8. Drill: destroy → apply the whole dev stack incl. EKS + one deploy script;
        `check-dev.sh` extended. Time it.
 
@@ -910,3 +914,36 @@ Design rules / decisions:
   controller logs for `AccessDenied` (a Describe call missing from the narrow
   policy wouldn't stop registration), target health in the ALB, the ALB refusing
   direct access (only CloudFront may reach it), the outage test from the browser.
+
+### Step 7a — Workers autoscale on queue depth, on kind (2026-12-14)
+- **KEDA** (Kubernetes Event-Driven Autoscaling, chart 2.21.1, pinned) installed
+  by `kind-deploy.sh` into its own namespace, once per cluster. Kubernetes' own
+  autoscaler (HPA) only knows CPU/memory out of the box; KEDA adds "external
+  metrics" like an SQS queue's depth, then lets a normal HPA do the scaling.
+- Chart: `worker-autoscaling.yaml` (when `worker.autoscaling.enabled`, on in
+  both kind and EKS values):
+  - **ScaledObject**: workers = messages (waiting + in flight) / 100, between
+    1 and 5. Scale-down waits until the queue has been short for 60 s
+    (Kubernetes' default is 5 minutes; short here so a test shows it).
+  - **TriggerAuthentication**: how KEDA itself reads the queue depth. The
+    workers don't: KEDA's operator does. kind: dummy keys from a Secret; EKS:
+    KEDA's own Pod Identity role (7b).
+  - The worker Deployment leaves `replicas` out when autoscaling is on;
+    otherwise every `helm upgrade` would reset KEDA's choice.
+- `scripts/flood-queue.sh`: runs `flood_queue.py` **inside the checker pod**
+  (`kubectl exec -i ... python -`), reusing its queue settings and, on EKS, its
+  IAM role (the only one allowed to send). Fake results are "up" and dated a
+  year ago: real rows to save, but no status change and no ALERT.
+- Test on kind: 20,000 messages sent in 4 s → HPA wanted 5 workers within
+  10 s, 5 running after ~30 s, queue empty after ~70 s, back to 1 worker 60 s
+  later. 20,000 rows in Postgres, 0 ALERTs. The kind smoke test (also in CI)
+  now installs KEDA too, and still passes (2 min 9 s).
+- Learned on the way:
+  - KEDA warned that `pollingInterval` does nothing here: with at least 1
+    replica the HPA asks KEDA for the metric itself, every 15 s.
+    `pollingInterval` only matters when scaling from/to 0. Removed.
+  - KEDA's pods restart once on first install: they generate their own TLS
+    certificates, then restart to load them (by design).
+  - KEDA 2.21 is tested on Kubernetes 1.34–1.36, not yet 1.37. It only uses
+    stable APIs (HPA `autoscaling/v2`, external metrics) and works on our 1.37
+    kind cluster; CI keeps checking that on every PR.
