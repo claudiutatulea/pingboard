@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# Read-only health check of the running dev stack (infra/dev): everything we
-# verified by hand in Phase 3, in one command. Used after every apply, and in
-# the destroy -> apply drill. Changes nothing, costs nothing.
+# Health check of the running dev stack (infra/dev) and the app on EKS:
+# everything we verified by hand in Phases 3 and 4, in one command. Used after
+# every deploy (scripts/dev-up.sh runs it), and in the destroy -> apply drills.
+#
+# Read-only, except the last check: it adds a monitor through the public API,
+# waits for its first result, and deletes it again. Costs nothing.
 #
 #   bash scripts/check-dev.sh
 set -uo pipefail # no -e: run every check, report all failures at the end
@@ -18,6 +21,16 @@ check() { # check "description" command...
   local what="$1"
   shift
   if "$@" >/dev/null 2>&1; then pass "$what"; else fail "$what"; fi
+}
+# eventually SECONDS command...: retry every 5 s until it succeeds or time is up.
+# For things that settle shortly after a deploy (target health, first metric).
+eventually() {
+  local deadline=$((SECONDS + $1))
+  shift
+  until "$@"; do
+    [ "$SECONDS" -ge "$deadline" ] && return 1
+    sleep 5
+  done
 }
 
 out() { terraform -chdir=infra/dev output -raw "$1"; }
@@ -60,6 +73,58 @@ check "HTTP on $domain redirects (301)" \
 subject=$(echo | openssl s_client -connect "$ip:443" -servername "$domain" 2>/dev/null |
   openssl x509 -noout -subject 2>/dev/null)
 check "certificate is for $domain ($subject)" grep -q "CN *= *$domain" <<<"$subject"
+
+cluster=$(out eks_cluster_name)
+k() { kubectl --context "$cluster" "$@"; } # context name = cluster (eks-deploy.sh)
+
+echo "==> [check-dev] Kubernetes (EKS cluster $cluster)"
+ready_nodes=$(k get nodes --no-headers 2>/dev/null | grep -c ' Ready ')
+check "nodes Ready: $ready_nodes (expected 2)" test "$ready_nodes" -ge 2
+for ns in kube-system external-secrets keda pingboard; do
+  check "all pods ready in $ns" k -n "$ns" wait pod --all --for=condition=Ready --timeout=60s
+done
+check "ExternalSecret synced (DATABASE_URL from Secrets Manager)" \
+  k -n pingboard wait externalsecret/postgres --for=condition=Ready --timeout=30s
+check "TargetGroupBinding exists (api pods -> ALB)" k -n pingboard get targetgroupbinding/api
+check "ScaledObject ready (KEDA)" \
+  k -n pingboard wait scaledobject/worker --for=condition=Ready --timeout=30s
+# The HPA has a current value only once KEDA has actually read the queue.
+hpa_reads_queue() {
+  test -n "$(k -n pingboard get hpa keda-hpa-worker \
+    -o jsonpath='{.status.currentMetrics[0].external.current.averageValue}')"
+}
+check "HPA reads the SQS queue depth (KEDA's IAM role works)" eventually 90 hpa_reads_queue
+
+echo "==> [check-dev] Public API (CloudFront -> ALB -> api pods)"
+tg=$(out api_target_group_arn)
+alb=$(aws elbv2 describe-load-balancers --names pingboard-dev-api \
+  --query 'LoadBalancers[0].DNSName' --output text)
+targets_healthy() {
+  local states
+  states=$(aws elbv2 describe-target-health --target-group-arn "$tg" \
+    --query 'TargetHealthDescriptions[].TargetHealth.State' --output text)
+  # One line per target; all of them, and at least one, must be "healthy".
+  test "$(tr '\t' '\n' <<<"$states" | sort -u)" = healthy
+}
+check "ALB targets all healthy" eventually 90 targets_healthy
+check "ALB NOT reachable directly (only CloudFront may connect)" \
+  bash -c "! curl -s -m 5 -o /dev/null http://$alb/health"
+api="https://$domain/api"
+check "GET $api/status answers 200" \
+  test "$(code --resolve "$domain:443:$ip" "$api/status")" = 200
+
+echo "==> [check-dev] End to end: add a monitor, wait for its first result, delete it"
+# The whole path: API -> RDS; checker -> SQS -> worker -> RDS; API -> CloudFront.
+apicurl() { curl -s -m 10 --resolve "$domain:443:$ip" "$@"; }
+id=$(apicurl -X POST -H 'Content-Type: application/json' \
+  -d '{"name": "check-dev", "url": "http://target:8080/"}' "$api/monitors" | jq -r '.id // empty')
+check "monitor created (id ${id:-none})" test -n "$id"
+if [ -n "$id" ]; then
+  first_result_up() { apicurl "$api/monitors/$id/checks" | jq -e 'length > 0 and .[0].is_up' >/dev/null; }
+  # The checker runs every 60 s: the first result arrives within ~1-2 minutes.
+  check "first check result arrived, target UP" eventually 150 first_result_up
+  check "monitor deleted" test "$(code --resolve "$domain:443:$ip" -X DELETE "$api/monitors/$id")" = 204
+fi
 
 echo
 if [ "$failures" -eq 0 ]; then

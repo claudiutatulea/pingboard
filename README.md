@@ -2,14 +2,16 @@
 
 [![CI](https://github.com/claudiutatulea/pingboard/actions/workflows/ci.yml/badge.svg)](https://github.com/claudiutatulea/pingboard/actions/workflows/ci.yml)
 
-**Status:** phases 1–3 complete, phase 4 (Kubernetes) in progress: the app
-runs on kind locally and on EKS (RDS, SQS, per-pod IAM roles), the public
-dashboard reaches it through CloudFront and an ALB, and workers autoscale on
-queue depth; a one-command rebuild drill next. See [Progress](#progress).
+**Status:** phases 1–4 complete: the app runs on kind locally and on EKS
+(RDS, SQS, per-pod IAM roles), the public dashboard reaches it through
+CloudFront and an ALB, workers autoscale on queue depth, and the whole AWS
+environment goes up and down with one command each. Next: phase 5 (Lambda
+checkers in 3 regions). See [Progress](#progress).
 
-**Cost:** the AWS dev environment is created for a working session and
-destroyed afterwards: about $0.02/hour while up (about $0.27/hour once EKS is
-added), and under $1/month when torn down, with a $25/month budget alarm.
+**Cost:** the AWS dev environment (EKS included) is created for a working
+session and destroyed afterwards: about $0.27/hour while up, ~15 minutes to
+build and ~8 to tear down, under $1/month when torn down, with a $25/month
+budget alarm.
 
 An uptime monitor: you register URLs, checkers ping them every minute, the
 results flow through a queue to workers that store them and raise an alert when
@@ -52,7 +54,7 @@ kind cluster, with ElasticMQ standing in for SQS: only the endpoint URL changes.
 | 1 | Local stack in Docker Compose | ✅ Done |
 | 2 | GitHub Actions CI: lint, tests, image builds + scans, smoke test | ✅ Done |
 | 3 | Terraform on AWS: VPC, RDS, ECR, S3 + CloudFront, OIDC for CI | ✅ Done |
-| 4 | Kubernetes: kind locally, then EKS; Helm, autoscaling | 🚧 Runs on kind and EKS, public end to end, autoscaling; rebuild drill next |
+| 4 | Kubernetes: kind locally, then EKS; Helm, autoscaling | ✅ Done |
 | 5 | Lambda checkers in 3 regions, results via SQS | Planned |
 | 6 | Ansible: Prometheus + Grafana monitoring server | Planned |
 | 7 | Continuous delivery: auto-deploy on merge, staging + prod | Planned |
@@ -99,7 +101,7 @@ environment is **destroyed after every session** and recreated from nothing.
 - Drill: destroy and recreate the whole dev stack twice in a row, with a
   read-only check script verifying it each time (about 5 minutes each way)
 
-### Phase 4: Kubernetes 🚧
+### Phase 4: Kubernetes ✅
 **Done (kind, local):**
 - Kubernetes tools installed at pinned versions with SHA-256 checksum
   verification; a 3-node kind cluster
@@ -131,8 +133,10 @@ environment is **destroyed after every session** and recreated from nothing.
   wait in SQS. Tested by flooding the queue: 20,000 messages → 5 workers →
   queue empty → back to 1, every message saved exactly once. KEDA's own IAM
   role can read the queue's message count and nothing else
-
-**Next:** a one-command destroy/recreate drill of the whole EKS stack.
+- **One command each way:** `dev-up.sh` (plan, confirm, apply, deploy, about
+  23 checks including an end-to-end one through the public API) and
+  `dev-down.sh` (destroy, then verify nothing billable is left). Drilled
+  twice: ~15 minutes up, ~7–9 down
 
 ### Phases 5–8: planned
 Checkers as Lambda functions in 3 AWS regions; Ansible configuring a Prometheus
@@ -181,6 +185,13 @@ docker compose stop target              # simulate an outage → ALERT in the wo
 kind create cluster --config k8s/kind-cluster.yaml
 bash scripts/kind-deploy.sh             # build, load and helm install
 kubectl -n pingboard port-forward svc/dashboard 8082:8080   # http://localhost:8082
+```
+
+**The AWS environment** (needs AWS credentials and Terraform; costs about
+$0.27/hour while up, both scripts ask before changing anything):
+```bash
+bash scripts/dev-up.sh                  # Terraform apply + deploy to EKS + checks
+bash scripts/dev-down.sh                # destroy + leftover check
 ```
 
 **The checks CI runs:**

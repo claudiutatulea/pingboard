@@ -622,8 +622,13 @@ Part B — EKS (paid: ~$0.25/hour while up, destroyed after every session):
   - [x] 7b. KEDA's Pod Identity role (read queue depth only), KEDA in
         `eks-deploy.sh`; paid session: flood real SQS, plus the checks left over
         from step 6
-- [ ] 8. Drill: destroy → apply the whole dev stack incl. EKS + one deploy script;
+- [x] 8. Drill: destroy → apply the whole dev stack incl. EKS + one deploy script;
        `check-dev.sh` extended. Time it.
+       → `scripts/dev-up.sh` (plan → asks → apply → `eks-deploy.sh` →
+       `check-dev.sh`, each stage timed) and `scripts/dev-down.sh` (plan -destroy
+       → asks → destroy → kube context removed → leftover check). `check-dev.sh`
+       gains EKS checks and an end-to-end one (add a monitor through the public
+       API, wait for its first result, delete it). Two rounds, like Phase 3.
 
 Out of scope: Lambda checkers (Phase 5; the checker stays a pod until then),
 node autoscaling (Karpenter), service mesh, automatic deploys (Phase 7).
@@ -976,3 +981,73 @@ Design rules / decisions:
   - The ALB's own address from the internet: **times out** (only CloudFront's
     IP ranges may connect); the same API through CloudFront works.
   - Target scaled to 0 → ALERT after 57 s, shown red on the public dashboard.
+
+### Step 8 — Drill: the whole EKS stack up and down, one command each (2026-12-14)
+- `scripts/dev-up.sh`: clock check → `terraform plan` (saved) → **asks** (with
+  the hourly cost) → apply → `eks-deploy.sh` → `check-dev.sh`; prints a timed
+  summary. `scripts/dev-down.sh`: clock check → `plan -destroy` → asks →
+  destroy → removes the kubectl context → **leftover check** (Terraform state
+  empty; 0 EKS clusters, load balancers, EBS volumes, Pingboard VPCs, RDS
+  instances: the things a controller in the cluster could create behind
+  Terraform's back).
+- `check-dev.sh` grew from 9 to ~23 checks: nodes, every pod ready in 4
+  namespaces, ExternalSecret synced, TargetGroupBinding, ScaledObject, HPA
+  reading the queue (KEDA's IAM role works), ALB targets healthy, ALB **not**
+  reachable directly, `/api/status` 200, and **end to end**: add a monitor
+  through the public API, wait for its first result (UP), delete it. An
+  `eventually` helper retries checks that settle shortly after a deploy.
+- Timings (74 resources each way):
+
+  | | Round 1 | Round 2 |
+  |---|---|---|
+  | Apply | 11 min 05 s | ~12.5 min (clock drifting, see below) |
+  | Deploy | 2 min 15 s | 2 min 34 s |
+  | Checks | 58 s, all passed | 1 min 52 s, all passed |
+  | Destroy | 8 min 44 s | 6 min 27 s |
+  | Left behind | nothing | nothing |
+
+  Up in ~14–15 min, down in ~6.5–9 min. EKS's control plane (~9 min) is the
+  critical path up; RDS (~5 min) and CloudFront (~3 min) finish meanwhile.
+  Session cost ≈ $0.40.
+- **Found 1: re-running `eks-deploy.sh` failed** ("x509: certificate signed by
+  unknown authority" calling the Load Balancer Controller's webhook). Its chart
+  makes a new webhook certificate on every `helm upgrade`; Kubernetes trusts
+  the new one at once, the running pods serve the old one for up to a minute.
+  It healed by itself, but every re-run could hit it. Fix: `keepTLSSecret=true`
+  (reuse the certificate). Then two re-runs in a row + checks passed.
+- **Found 2: the VM's clock fell 11 minutes behind** during round 2's apply,
+  so the next AWS call failed: "Signature expired" (AWS rejects requests signed
+  more than 5 minutes off its time). chrony knew (`chronyc tracking`: 662 s
+  slow) but by default only *steps* the clock in its first 3 updates, then
+  corrects slowly (days for 11 minutes). Fix: `sudo chronyc makestep` now, and
+  `makestep 1 -1` in `/etc/chrony/chrony.conf` (step whenever > 1 s off: the
+  usual setting for VMs). New `scripts/check-clock.sh` compares the local clock
+  with an AWS endpoint's `Date` header; dev-up/dev-down run it first, so a
+  drifting clock stops them before an apply instead of 13 minutes into one.
+  Re-running `dev-up.sh` then: plan "No changes", deploy, all checks passed.
+
+## Phase 4 — Review
+- Same Helm chart on kind (local, €0, also in CI) and EKS; the differences are
+  two values files. Images built once by CI, deployed by commit SHA everywhere.
+- On EKS: RDS (password synced from Secrets Manager by External Secrets
+  Operator), real SQS + dead-letter queue, the public dashboard on the custom
+  domain reaching the API via CloudFront → ALB (Terraform-owned) → pod IPs,
+  workers autoscaled 1–5 on queue depth by KEDA.
+- IAM: six Pod Identity roles, one per component, each verified by trying
+  forbidden actions (from inside the pods, or the IAM policy simulator):
+  checker (send), worker (receive + delete), ESO (one secret), vpc-cni, Load
+  Balancer Controller (register targets in one target group; custom, much
+  narrower than the official policy), KEDA (read the queue's message count).
+  The api has no AWS access at all.
+- Network: nodes in public subnets with no inbound rules (no NAT cost), the
+  database reachable only from the cluster, the ALB only from CloudFront.
+- Lifecycle: `dev-up.sh` / `dev-down.sh`, ~15 min up, ~7–9 min down,
+  ~$0.27/hour while up, nothing left behind (checked by the script).
+- Carried forward:
+  - Phase 7 (prod): private nodes behind NAT; HTTPS between CloudFront and the
+    ALB; don't destroy a live domain's DNS records; revisit the CI Terraform
+    role.
+  - The RDS password rotates every 7 days; pods read it at start (a restart,
+    or a reloader, would be needed for long-running environments).
+  - KEDA 2.21 is tested up to Kubernetes 1.36; we run 1.37 (works; CI watches).
+  - Pinned tool and chart versions need manual updates.
