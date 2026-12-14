@@ -16,6 +16,7 @@ data:
   # ConfigMap values must be strings: `quote` turns 60 into "60".
   CHECK_INTERVAL_SECONDS: {{ .Values.config.checkIntervalSeconds | quote }}
   CHECK_TIMEOUT_SECONDS: {{ .Values.config.checkTimeoutSeconds | quote }}
+  CHECK_REGION: {{ .Values.config.checkRegion | quote }}
   AWS_DEFAULT_REGION: {{ .Values.aws.region | quote }}
 {{- if .Values.awsLocal.enabled }}
 ---

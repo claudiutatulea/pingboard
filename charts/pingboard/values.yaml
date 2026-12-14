@@ -21,6 +21,8 @@ config:
   sqsQueueUrl: "" # REQUIRED
   checkIntervalSeconds: 60
   checkTimeoutSeconds: 10
+  # Sent with every result: where the checks ran from ("local" off AWS).
+  checkRegion: local
 
 # Region for boto3 (AWS_DEFAULT_REGION). Pod Identity provides credentials,
 # not the region.

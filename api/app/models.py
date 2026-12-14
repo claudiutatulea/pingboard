@@ -26,6 +26,7 @@ class Check(BaseModel):
 
     id: int
     monitor_id: int
+    region: str  # where the check ran from: an AWS region, or "local"
     checked_at: datetime
     status_code: int | None  # None when the request failed (timeout, DNS error...)
     response_ms: int | None

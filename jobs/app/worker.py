@@ -9,7 +9,7 @@ Config (environment variables, all required):
 Safe to run several copies (`docker compose up --scale worker=3`):
   - SQS hands each message to one worker at a time (visibility timeout).
   - SQS may still deliver a message twice ("at-least-once"); the unique index on
-    checks(monitor_id, checked_at) turns the second INSERT into a no-op.
+    checks(monitor_id, region, checked_at) turns the second INSERT into a no-op.
   - SELECT ... FOR UPDATE on the monitor row makes workers take turns per
     monitor, so two workers can't both miss (or both fire) an ALERT.
 """
@@ -33,8 +33,15 @@ WAIT_SECONDS = 10
 
 def handle_result(conn: psycopg.Connection, result: dict) -> str:
     """Save one check result. Returns what happened: "saved", "duplicate" or
-    "unknown_monitor". Logs ALERT / RECOVERED on state changes."""
+    "unknown_monitor". Logs ALERT / RECOVERED on state changes.
+
+    Up/down is judged per monitor AND region: a result is compared with the
+    previous result from the same region. A site that's down only from one
+    region alerts once for that region, instead of flapping every time results
+    from different regions alternate."""
     monitor_id = result["monitor_id"]
+    # Results from before Phase 5 have no region: they came from the one checker.
+    region = result.get("region", "local")
 
     # Everything inside this block is one transaction: all of it, or none of it.
     with conn.transaction():
@@ -47,23 +54,35 @@ def handle_result(conn: psycopg.Connection, result: dict) -> str:
             log.warning("Monitor %s no longer exists; dropping its result", monitor_id)
             return "unknown_monitor"
 
-        # The state just before this result (by time, not by arrival order).
+        # This region's state just before this result (by time, not by arrival order).
         previous = conn.execute(
             """SELECT is_up FROM checks
-               WHERE monitor_id = %s AND checked_at < %s
+               WHERE monitor_id = %s AND region = %s AND checked_at < %s
                ORDER BY checked_at DESC LIMIT 1""",
-            (monitor_id, result["checked_at"]),
+            (monitor_id, region, result["checked_at"]),
         ).fetchone()
 
         inserted = conn.execute(
-            """INSERT INTO checks (monitor_id, checked_at, status_code, response_ms, is_up)
-               VALUES (%s, %s, %s, %s, %s)
-               ON CONFLICT (monitor_id, checked_at) DO NOTHING
+            """INSERT INTO checks (monitor_id, region, checked_at, status_code, response_ms, is_up)
+               VALUES (%s, %s, %s, %s, %s, %s)
+               ON CONFLICT (monitor_id, region, checked_at) DO NOTHING
                RETURNING id""",
-            (monitor_id, result["checked_at"], result["status_code"], result["response_ms"], result["is_up"]),
+            (
+                monitor_id,
+                region,
+                result["checked_at"],
+                result["status_code"],
+                result["response_ms"],
+                result["is_up"],
+            ),
         ).fetchone()
         if inserted is None:
-            log.info("Duplicate result for monitor %s at %s; ignored", monitor_id, result["checked_at"])
+            log.info(
+                "Duplicate result for monitor %s from %s at %s; ignored",
+                monitor_id,
+                region,
+                result["checked_at"],
+            )
             return "duplicate"
 
     # Only reached after COMMIT: we never alert about something we didn't save.
@@ -71,15 +90,16 @@ def handle_result(conn: psycopg.Connection, result: dict) -> str:
     was_up = previous[0] if previous else None
     if was_up is True and not result["is_up"]:
         log.warning(
-            "ALERT monitor %s %r (%s) is DOWN: status=%s error=%s",
+            "ALERT monitor %s %r (%s) is DOWN from %s: status=%s error=%s",
             monitor_id,
             name,
             url,
+            region,
             result["status_code"],
             result.get("error"),
         )
     elif was_up is False and result["is_up"]:
-        log.info("RECOVERED monitor %s %r (%s) is UP again", monitor_id, name, url)
+        log.info("RECOVERED monitor %s %r (%s) is UP again from %s", monitor_id, name, url, region)
     return "saved"
 
 
