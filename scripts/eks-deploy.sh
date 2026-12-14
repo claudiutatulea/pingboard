@@ -70,12 +70,19 @@ helm upgrade --install external-secrets external-secrets \
 # chart. Its service account kube-system/aws-load-balancer-controller gets the
 # Pod Identity role pingboard-dev-aws-lbc. vpcId/region given explicitly so it
 # doesn't need to ask the EC2 metadata service.
+# keepTLSSecret: the controller's admission webhook (Kubernetes asks it to check
+# every TargetGroupBinding, over HTTPS) uses a certificate the chart makes. By
+# default every `helm upgrade` makes a new one, Kubernetes trusts the new one at
+# once, but the running pods serve the old one for up to a minute: a re-run of
+# this script then failed with "certificate signed by unknown authority". Keep
+# the existing certificate instead.
 echo "==> [eks-deploy] AWS Load Balancer Controller $LBC_VERSION"
 helm upgrade --install aws-load-balancer-controller aws-load-balancer-controller \
   --repo https://aws.github.io/eks-charts --version "$LBC_VERSION" \
   --kube-context "$CONTEXT" --namespace kube-system \
   --set clusterName="$CLUSTER" --set region="$REGION" --set vpcId="$VPC_ID" \
   --set serviceAccount.name=aws-load-balancer-controller \
+  --set keepTLSSecret=true \
   --wait --timeout 5m
 
 # KEDA: scales the workers on the queue depth (the chart's ScaledObject). Its
