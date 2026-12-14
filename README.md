@@ -3,11 +3,12 @@
 [![CI](https://github.com/claudiutatulea/pingboard/actions/workflows/ci.yml/badge.svg)](https://github.com/claudiutatulea/pingboard/actions/workflows/ci.yml)
 
 **Status:** phases 1–3 complete, phase 4 (Kubernetes) in progress: the app
-runs on kind locally and on EKS (RDS, SQS, per-pod IAM roles), and the public
-dashboard reaches it through CloudFront and an ALB; autoscaling next. See [Progress](#progress).
+runs on kind locally and on EKS (RDS, SQS, per-pod IAM roles), the public
+dashboard reaches it through CloudFront and an ALB, and workers autoscale on
+queue depth; a one-command rebuild drill next. See [Progress](#progress).
 
 **Cost:** the AWS dev environment is created for a working session and
-destroyed afterwards: about $0.02/hour while up (about $0.25/hour once EKS is
+destroyed afterwards: about $0.02/hour while up (about $0.27/hour once EKS is
 added), and under $1/month when torn down, with a $25/month budget alarm.
 
 An uptime monitor: you register URLs, checkers ping them every minute, the
@@ -51,7 +52,7 @@ kind cluster, with ElasticMQ standing in for SQS: only the endpoint URL changes.
 | 1 | Local stack in Docker Compose | ✅ Done |
 | 2 | GitHub Actions CI: lint, tests, image builds + scans, smoke test | ✅ Done |
 | 3 | Terraform on AWS: VPC, RDS, ECR, S3 + CloudFront, OIDC for CI | ✅ Done |
-| 4 | Kubernetes: kind locally, then EKS; Helm, autoscaling | 🚧 Runs on kind and EKS, public end to end; autoscaling next |
+| 4 | Kubernetes: kind locally, then EKS; Helm, autoscaling | 🚧 Runs on kind and EKS, public end to end, autoscaling; rebuild drill next |
 | 5 | Lambda checkers in 3 regions, results via SQS | Planned |
 | 6 | Ansible: Prometheus + Grafana monitoring server | Planned |
 | 7 | Continuous delivery: auto-deploy on merge, staging + prod | Planned |
@@ -126,8 +127,12 @@ environment is **destroyed after every session** and recreated from nothing.
   CloudFront's IP ranges; the AWS Load Balancer Controller keeps the ALB's
   target group filled with the API pods, using a custom policy that can only
   register targets in that one group
+- **Autoscaling with KEDA:** 1 to 5 workers, depending on how many results
+  wait in SQS. Tested by flooding the queue: 20,000 messages → 5 workers →
+  queue empty → back to 1, every message saved exactly once. KEDA's own IAM
+  role can read the queue's message count and nothing else
 
-**Next:** KEDA scaling the workers on queue depth, and a one-command destroy/recreate drill.
+**Next:** a one-command destroy/recreate drill of the whole EKS stack.
 
 ### Phases 5–8: planned
 Checkers as Lambda functions in 3 AWS regions; Ansible configuring a Prometheus

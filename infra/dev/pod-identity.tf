@@ -12,6 +12,7 @@
 #   pingboard-dev-eso      external-secrets/external-secrets       read the database secret
 #   pingboard-dev-vpc-cni  kube-system/aws-node                    attach pod IPs to nodes
 #   pingboard-dev-aws-lbc  kube-system/aws-load-balancer-controller  register api pods in the ALB target group
+#   pingboard-dev-keda     keda/keda-operator                      read the queue's depth (attributes)
 #
 # The api gets no role at all: it never talks to AWS.
 
@@ -22,6 +23,7 @@ locals {
     eso     = { namespace = "external-secrets", service_account = "external-secrets" }
     vpc-cni = { namespace = "kube-system", service_account = "aws-node" }
     aws-lbc = { namespace = "kube-system", service_account = "aws-load-balancer-controller" }
+    keda    = { namespace = "keda", service_account = "keda-operator" }
   }
 }
 
@@ -125,12 +127,24 @@ data "aws_iam_policy_document" "aws_lbc" {
   }
 }
 
+# KEDA: read the queue's attributes (the message counts it scales the workers
+# on). It can't see, send or delete a single message. KEDA's operator serves
+# every ScaledObject in the cluster; a second app needing another queue would
+# be added here.
+data "aws_iam_policy_document" "keda" {
+  statement {
+    actions   = ["sqs:GetQueueAttributes"]
+    resources = [aws_sqs_queue.results.arn]
+  }
+}
+
 resource "aws_iam_role_policy" "pod" {
   for_each = {
     checker = data.aws_iam_policy_document.checker.json
     worker  = data.aws_iam_policy_document.worker.json
     eso     = data.aws_iam_policy_document.eso.json
     aws-lbc = data.aws_iam_policy_document.aws_lbc.json
+    keda    = data.aws_iam_policy_document.keda.json
   }
 
   name   = "${local.name}-${each.key}"

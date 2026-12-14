@@ -17,8 +17,9 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 REGION="eu-west-1"
 NS="pingboard"
-ESO_VERSION="2.15.0" # External Secrets Operator Helm chart, pinned
-LBC_VERSION="3.7.1"  # AWS Load Balancer Controller Helm chart, pinned
+ESO_VERSION="2.15.0"  # External Secrets Operator Helm chart, pinned
+LBC_VERSION="3.7.1"   # AWS Load Balancer Controller Helm chart, pinned
+KEDA_VERSION="2.21.1" # KEDA Helm chart, pinned (same as kind-deploy.sh)
 TAG="${IMAGE_TAG:-$(git rev-parse HEAD)}"
 
 # Note on `out=$(aws ...)`: the snap-packaged aws CLI sometimes does nothing
@@ -77,6 +78,14 @@ helm upgrade --install aws-load-balancer-controller aws-load-balancer-controller
   --set serviceAccount.name=aws-load-balancer-controller \
   --wait --timeout 5m
 
+# KEDA: scales the workers on the queue depth (the chart's ScaledObject). Its
+# service account keda/keda-operator gets the Pod Identity role
+# pingboard-dev-keda, which may only read the queue's attributes.
+echo "==> [eks-deploy] KEDA $KEDA_VERSION"
+helm upgrade --install keda keda --repo https://kedacore.github.io/charts \
+  --version "$KEDA_VERSION" --kube-context "$CONTEXT" \
+  --namespace keda --create-namespace --wait --timeout 5m
+
 echo "==> [eks-deploy] Pingboard $TAG"
 helm upgrade --install pingboard charts/pingboard \
   --kube-context "$CONTEXT" --namespace "$NS" --create-namespace \
@@ -92,6 +101,6 @@ helm upgrade --install pingboard charts/pingboard \
   "$@"
 
 echo "==> [eks-deploy] Done:"
-k -n "$NS" get externalsecret,targetgroupbinding
+k -n "$NS" get externalsecret,targetgroupbinding,scaledobject
 k -n "$NS" get pods -o wide
 echo "API through CloudFront: $(tf_out api_url)status"

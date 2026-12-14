@@ -616,10 +616,10 @@ Part B — EKS (paid: ~$0.25/hour while up, destroyed after every session):
        AWS Load Balancer Controller (TargetGroupBinding); CloudFront `/api/*` →
        ALB. The dashboard at pingboard.sodeep.link works end to end.
        (Changed from "Ingress → ALB", see design rules.)
-- [ ] 7. Autoscaling: KEDA scales workers on SQS queue depth (1 → 5); flood the
+- [x] 7. Autoscaling: KEDA scales workers on SQS queue depth (1 → 5); flood the
        queue and watch.
   - [x] 7a. KEDA + ScaledObject in the chart, flood tool; tested on kind (ElasticMQ)
-  - [ ] 7b. KEDA's Pod Identity role (read queue depth only), KEDA in
+  - [x] 7b. KEDA's Pod Identity role (read queue depth only), KEDA in
         `eks-deploy.sh`; paid session: flood real SQS, plus the checks left over
         from step 6
 - [ ] 8. Drill: destroy → apply the whole dev stack incl. EKS + one deploy script;
@@ -947,3 +947,32 @@ Design rules / decisions:
   - KEDA 2.21 is tested on Kubernetes 1.34–1.36, not yet 1.37. It only uses
     stable APIs (HPA `autoscaling/v2`, external metrics) and works on our 1.37
     kind cluster; CI keeps checking that on every PR.
+
+### Step 7b — Autoscaling on EKS, with real SQS (2026-12-14)
+- `infra/dev/pod-identity.tf`: a sixth Pod Identity role, `pingboard-dev-keda`
+  for `keda/keda-operator`: **`sqs:GetQueueAttributes` on the results queue,
+  nothing else** (it sees how many messages wait, never a message itself).
+- `scripts/eks-deploy.sh` installs KEDA 2.21.1 (same pin as kind) before the app.
+- KEDA's docs only describe IRSA for AWS. Its source (2.21.1) settled it: with
+  `podIdentity.provider: aws` and no role ARN, KEDA uses the AWS SDK's default
+  credential chain, which includes EKS Pod Identity. Worked the first time.
+- Session: apply 16 min 9 s (74 resources), destroy ~7 min (not timed), nothing
+  left behind (incl. the new role). Cost ≈ $0.35.
+- Results:
+  - The HPA read the real queue depth at once (`0/100`); KEDA's operator got
+    Pod Identity credentials. One burst of errors at startup, self-healed: KEDA
+    reads the worker's environment, which refers to the `postgres` Secret, and
+    ESO created that Secret in the same second.
+  - KEDA's role, IAM policy simulator: `GetQueueAttributes` allowed; receive,
+    send, delete, purge, list queues, read secrets → all denied.
+  - **Flood, twice** (the second by accident, which was a free re-test):
+    20,000 messages each → 5 workers, queue empty, back to 1 worker after the
+    60 s wait. Exactly **40,000 rows** in RDS, dead-letter queue empty, 0 worker
+    errors. 5 workers on SQS + RDS: roughly 300 messages/second.
+- Checks left over from step 6, all passed:
+  - Load Balancer Controller logs: 0 AccessDenied, api pod registered. The
+    narrow custom policy is complete.
+  - ALB target: `healthy`.
+  - The ALB's own address from the internet: **times out** (only CloudFront's
+    IP ranges may connect); the same API through CloudFront works.
+  - Target scaled to 0 → ALERT after 57 s, shown red on the public dashboard.
