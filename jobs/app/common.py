@@ -17,6 +17,10 @@ def setup_logging(name: str) -> logging.Logger:
         level=logging.INFO,
         format=f"%(asctime)s %(levelname)s [{name}] %(message)s",
     )
+    # On AWS Lambda the runtime has already installed its own log handler, so
+    # basicConfig above does nothing, and the root level stays at WARNING:
+    # our INFO lines (UP/DOWN) would vanish. Set the level explicitly.
+    logging.getLogger().setLevel(logging.INFO)
     # Libraries that are chatty at INFO level: keep only their warnings.
     for noisy in ("httpx2", "httpx", "botocore", "boto3", "urllib3"):
         logging.getLogger(noisy).setLevel(logging.WARNING)

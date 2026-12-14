@@ -33,17 +33,22 @@ def fetch_monitors(api_url: str) -> list[dict]:
     return response.json()
 
 
-def run_round(api_url: str, queue_url: str, timeout: float, sqs, region: str = "local") -> None:
+def run_round(api_url: str, queue_url: str, timeout: float, sqs, region: str = "local") -> int | None:
+    """Check every monitor once and send each result to the queue.
+
+    Shared by both checkers: the pod calls it in a loop (main below), the Lambda
+    function once per invocation (lambda_handler.py). Returns how many monitors
+    were checked, or None if the monitor list couldn't be fetched."""
     try:
         monitors = fetch_monitors(api_url)
     except httpx2.HTTPError as exc:
         # The API being down must not kill the checker: log and try next round.
         log.error("Could not fetch monitors from %s: %s", api_url, exc)
-        return
+        return None
 
     for monitor in monitors:
         if stop.is_set():
-            return
+            return None
         result = check_url(monitor["url"], timeout=timeout)
         message = {
             "monitor_id": monitor["id"],
@@ -62,6 +67,7 @@ def run_round(api_url: str, queue_url: str, timeout: float, sqs, region: str = "
             f" error={result['error']}" if result["error"] else "",
         )
     log.info("Round done: %d monitor(s) checked", len(monitors))
+    return len(monitors)
 
 
 def main() -> None:

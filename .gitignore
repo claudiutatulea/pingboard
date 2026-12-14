@@ -34,3 +34,6 @@ terraform.tfvars
 
 # --- Claude Code (personal settings only; shared .claude/ files stay tracked) ---
 .claude/settings.local.json
+
+# --- Build output (Lambda zip, Phase 5) ---
+build/
