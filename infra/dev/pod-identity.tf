@@ -7,18 +7,18 @@
 # component gets only what it needs:
 #
 #   role                   used by (namespace/service account)     may do
-#   pingboard-dev-checker  pingboard/checker                       send to the results queue
 #   pingboard-dev-worker   pingboard/worker                        receive + delete from it
 #   pingboard-dev-eso      external-secrets/external-secrets       read the database secret
 #   pingboard-dev-vpc-cni  kube-system/aws-node                    attach pod IPs to nodes
-#   pingboard-dev-aws-lbc  kube-system/aws-load-balancer-controller  register api pods in the ALB target group
+#   pingboard-dev-aws-lbc  kube-system/aws-load-balancer-controller  register pods in the ALB's 2 target groups
 #   pingboard-dev-keda     keda/keda-operator                      read the queue's depth (attributes)
 #
-# The api gets no role at all: it never talks to AWS.
+# The api gets no role at all: it never talks to AWS. Neither does a checker
+# pod: on EKS the checker is a Lambda function (Phase 5, checker.tf, with its
+# own execution role); the checker pod only runs on kind and in Compose.
 
 locals {
   pod_roles = {
-    checker = { namespace = "pingboard", service_account = "checker" }
     worker  = { namespace = "pingboard", service_account = "worker" }
     eso     = { namespace = "external-secrets", service_account = "external-secrets" }
     vpc-cni = { namespace = "kube-system", service_account = "aws-node" }
@@ -69,15 +69,6 @@ resource "aws_iam_role" "pod" {
 
 # --- What each role may do (inline policies: they belong to one role only) ---
 
-# checker: put results on the queue. Nothing else: it can't read or delete
-# messages, and it can't touch any other queue.
-data "aws_iam_policy_document" "checker" {
-  statement {
-    actions   = ["sqs:SendMessage"]
-    resources = [aws_sqs_queue.results.arn]
-  }
-}
-
 # worker: take results off the queue: receive, then delete once saved.
 # It can't send (it never produces results).
 data "aws_iam_policy_document" "worker" {
@@ -98,10 +89,11 @@ data "aws_iam_policy_document" "eso" {
 
 # AWS Load Balancer Controller: it can create and delete whole load balancers,
 # and its official IAM policy allows all of that. We only use it to keep our
-# ALB's target group up to date (TargetGroupBinding; Terraform owns the ALB),
+# ALB's target groups up to date (TargetGroupBindings; Terraform owns the ALB),
 # so it gets only that: read-only Describe calls (it looks up the target
-# group, the VPC, the pods' network interfaces), and (de)registering targets
-# in our one target group. It can't create, change or delete anything else.
+# groups, the VPC, the pods' network interfaces), and (de)registering targets
+# in our two target groups (api, target). It can't create, change or delete
+# anything else.
 data "aws_iam_policy_document" "aws_lbc" {
   statement {
     sid = "ReadOnlyLookups"
@@ -121,9 +113,9 @@ data "aws_iam_policy_document" "aws_lbc" {
     resources = ["*"] # Describe calls can't be limited to resources
   }
   statement {
-    sid       = "RegisterApiPods"
+    sid       = "RegisterPods"
     actions   = ["elasticloadbalancing:RegisterTargets", "elasticloadbalancing:DeregisterTargets"]
-    resources = [aws_lb_target_group.api.arn]
+    resources = [aws_lb_target_group.api.arn, aws_lb_target_group.target.arn]
   }
 }
 
@@ -140,7 +132,6 @@ data "aws_iam_policy_document" "keda" {
 
 resource "aws_iam_role_policy" "pod" {
   for_each = {
-    checker = data.aws_iam_policy_document.checker.json
     worker  = data.aws_iam_policy_document.worker.json
     eso     = data.aws_iam_policy_document.eso.json
     aws-lbc = data.aws_iam_policy_document.aws_lbc.json

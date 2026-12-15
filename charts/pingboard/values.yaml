@@ -49,10 +49,12 @@ externalSecrets:
   rdsSecretArn: "" # REQUIRED when enabled; contains the account ID: passed at deploy time
   refreshInterval: 5m # how often ESO re-reads it (RDS rotates the password every 7 days)
 
-# EKS: the ALB target group (infra/dev/alb.tf) to fill with the api pods.
-# Empty = no TargetGroupBinding (kind). Contains the account ID: passed at deploy time.
-targetGroupBinding:
-  targetGroupArn: ""
+# EKS: the ALB target groups (infra/dev/alb.tf) to fill with pods, one per
+# Service: api (port 8000, /api/*) and target (port 8080, /target/*). Empty =
+# no TargetGroupBinding (kind). Contain the account ID: passed at deploy time.
+targetGroupBindings:
+  api: ""
+  target: ""
 
 # Kubernetes ServiceAccounts for our pods: their identity inside the cluster,
 # and on EKS the key to their AWS permissions (Pod Identity associations in
@@ -75,6 +77,9 @@ api:
 
 # Always exactly 1 replica (two would check every URL twice): not a setting.
 checker:
+  # Off on EKS: there the checker runs as a Lambda function in each region
+  # (Phase 5, infra/dev/checker.tf). On kind and in Compose it's this pod.
+  enabled: true
   resources:
     requests: { cpu: 20m, memory: 64Mi }
     limits: { memory: 128Mi }

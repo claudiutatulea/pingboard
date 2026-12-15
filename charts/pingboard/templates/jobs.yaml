@@ -2,7 +2,9 @@
 # as in Compose. Neither serves HTTP, so no Service and no HTTP probes: if the
 # process exits, Kubernetes restarts it; that is their health check.
 
-# The checker: exactly 1 (two would check every URL twice).
+{{- if .Values.checker.enabled }}
+# The checker: exactly 1 (two would check every URL twice). Not on EKS: there
+# the Lambda checkers do this job (values-eks.yaml: checker.enabled false).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -47,6 +49,7 @@ spec:
             {{- toYaml .Values.checker.resources | nindent 12 }}
           securityContext:
             {{- include "pingboard.containerSecurity" . | nindent 12 }}
+{{- end }}
 ---
 # The worker: several copies sharing the queue (Compose: --scale worker=3).
 apiVersion: apps/v1

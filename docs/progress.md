@@ -1066,7 +1066,7 @@ Plan:
        once per invocation. `scripts/build-lambda.sh` builds the zip (the code +
        its pure-Python dependencies). Unit tests; invoke the handler locally
        against Compose; CI builds and tests the zip.
-- [ ] 3. One region on AWS (paid session, ~$0.27/hour as before): a Terraform
+- [x] 3. One region on AWS (paid session, ~$0.27/hour as before): a Terraform
        **module** `infra/modules/checker-region` (Lambda function, its log group
        with 7-day retention, an **EventBridge Scheduler** schedule `rate(1 minute)`),
        used once for eu-west-1. IAM: the function's execution role (write its
@@ -1161,3 +1161,56 @@ Design rules / decisions:
 - shellcheck 0.12 quirk: a script *ending* in an unconditional `exit 1` after a
   loop that can `exit 0` made it report the trap's cleanup function as "never
   invoked". Restructured: break out of the loop, decide once at the end.
+
+### Step 3 — The checker Lambda in one region, on AWS (2026-12-15)
+- Terraform module `infra/modules/checker-region`: everything one region needs:
+  the log group (`/aws/lambda/pingboard-dev-checker`, 7 days), the function
+  (python3.14, the zip from `build-lambda.sh`, 50 s timeout: shorter than the
+  1-minute schedule), its async settings (retries 0: the next round comes a
+  minute later anyway), and an **EventBridge Scheduler** schedule `rate(1 minute)`.
+  `infra/dev/checker.tf` uses it once, for eu-west-1; step 4 adds two more
+  calls with other providers.
+- IAM, two new roles (`checker.tf`):
+  - `pingboard-dev-checker-lambda` (the function's execution role): write to
+    its own log groups, `sqs:SendMessage` to the results queue. Nothing else:
+    it can't read the queue, the secrets or S3, and can't create log groups
+    (Terraform does that).
+  - `pingboard-dev-checker-scheduler`: `lambda:InvokeFunction` on the checker
+    functions only. Its trust policy has an `aws:SourceAccount` condition, so
+    only schedules in *our* account can use it (the "confused deputy" guard).
+  - Both checked with the IAM policy simulator: the allowed actions above,
+    everything else denied, including invoking another function or the same
+    name in another region.
+  - The checker **pod** and its Pod Identity role are gone from EKS
+    (`checker.enabled: false` in `values-eks.yaml`); kind and Compose keep it.
+- A **public target** for the Lambdas: `https://pingboard.sodeep.link/target/`
+  → CloudFront (new `/target/*` behaviour, no caching) → ALB (listener rule,
+  second target group) → target pods (a second TargetGroupBinding). The ALB
+  security group may now reach the pods on 8080 too. Chart 0.6.0:
+  `targetGroupBindings.api` / `.target`.
+- `check-dev.sh`: the public target answers 200; the end-to-end test now
+  creates a monitor on the public target and waits for a result from every
+  region in `terraform output checker_functions`.
+- Paid session (dev-up): apply 12m17s, deploy 2m17s, checks 1m27s, total
+  16m01s, all passed. dev-down: 83 destroyed in 8m06s, nothing left. Left up
+  ~2 h longer than planned: ~$0.55 extra.
+- What we saw:
+  - The function runs every minute (about 5 s past the minute) and checks 3
+    monitors in ~2 s.
+  - 39 "Could not fetch monitors" errors from apply until the app was
+    deployed: the schedule starts as soon as Terraform creates it, but DNS
+    and then the API weren't ready yet. Expected, harmless; it fixed itself.
+  - Outage test: target scaled to 0 → `ALERT monitor 5 'public target' ... is
+    DOWN from eu-west-1: status=503` after 57 s; back to 1 → `RECOVERED ... is
+    UP again from eu-west-1` after 58 s.
+  - `http://target:8080/` is now DOWN on EKS, correctly: the Lambda runs
+    outside the cluster, so the cluster-internal name doesn't resolve.
+- Memory: **103 MB used of 128 MB** → raised to 256 MB (more memory also
+  means more CPU on Lambda). Still free: 3 regions × every minute ≈ 65,000
+  GB-seconds/month, under the free 400,000. Applied in step 4's session.
+- Leftovers: the Lambda log group went away with the destroy (Terraform owns
+  it). `dev-down.sh` now also counts Lambda functions and Lambda log groups in
+  all 3 checker regions.
+- Console note: one security group each in N. Virginia and Singapore is the
+  **default VPC's default security group**: AWS creates one in every region,
+  it can't be deleted and costs nothing. Not ours.

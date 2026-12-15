@@ -2,7 +2,7 @@
 # Used by scripts/eks-deploy.sh, which adds what's only known at deploy time
 # (looked up from Terraform outputs, never committed: some contain the account ID):
 #   image.registry, image.tag, config.sqsQueueUrl, database.host,
-#   externalSecrets.rdsSecretArn, targetGroupBinding.targetGroupArn,
+#   externalSecrets.rdsSecretArn, targetGroupBindings.api / .target,
 #   and the target page (--set-file).
 
 image:
@@ -11,8 +11,10 @@ image:
 aws:
   region: eu-west-1
 
-config:
-  checkRegion: eu-west-1 # the checker pod runs in the cluster's region
+# The checker runs as a Lambda function in each region (infra/dev/checker.tf),
+# not as a pod.
+checker:
+  enabled: false
 
 database:
   urlFromSecret: true # DATABASE_URL comes ready-made from External Secrets

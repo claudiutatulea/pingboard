@@ -59,6 +59,18 @@ out=$(aws ec2 describe-vpcs --filters Name=tag:Project,Values=pingboard --query 
 count "VPCs tagged Project=pingboard" "$out"
 out=$(aws rds describe-db-instances --query 'length(DBInstances)' --output text)
 count "RDS instances" "$out"
+# The checker Lambdas live outside the VPC, one per region (Phase 5). The
+# regions are listed here because the Terraform state is already empty.
+# A log group Lambda made itself (not Terraform) would survive the destroy.
+for region in eu-west-1 us-east-1 ap-southeast-1; do
+  # shellcheck disable=SC2016 # backticks are a JMESPath literal, not a shell expansion
+  out=$(aws lambda list-functions --region "$region" \
+    --query 'length(Functions[?starts_with(FunctionName, `pingboard`)])' --output text)
+  count "Lambda functions in $region" "$out"
+  out=$(aws logs describe-log-groups --region "$region" \
+    --log-group-name-prefix /aws/lambda/pingboard --query 'length(logGroups)' --output text)
+  count "Lambda log groups in $region" "$out"
+done
 
 echo
 echo "==> [dev-down] destroy took $(mmss "$t_destroy")"

@@ -1,21 +1,27 @@
-{{- if .Values.targetGroupBinding.targetGroupArn }}
 # EKS only: "keep this ALB target group filled with the IPs of the pods behind
-# the api Service". The AWS Load Balancer Controller watches this object and
+# this Service". The AWS Load Balancer Controller watches these objects and
 # registers/deregisters pod IPs as pods come and go (rollouts, restarts,
 # scaling). The ALB itself is created by Terraform (infra/dev/alb.tf).
+# One per Service with a target group ARN set: api (/api/*), target (/target/*).
+{{- $ports := dict "api" 8000 "target" 8080 }}
+{{- range $service, $port := $ports }}
+{{- $arn := index $.Values.targetGroupBindings $service }}
+{{- if $arn }}
+---
 apiVersion: elbv2.k8s.aws/v1beta1
 kind: TargetGroupBinding
 metadata:
-  name: api
-  namespace: {{ .Release.Namespace }}
+  name: {{ $service }}
+  namespace: {{ $.Release.Namespace }}
   labels:
-    {{- include "pingboard.labels" (dict "name" "api" "root" $) | nindent 4 }}
+    {{- include "pingboard.labels" (dict "name" $service "root" $) | nindent 4 }}
 spec:
-  targetGroupARN: {{ .Values.targetGroupBinding.targetGroupArn }}
+  targetGroupARN: {{ $arn }}
   targetType: ip # pod IPs directly (vpc-cni gives pods VPC addresses)
   serviceRef:
-    name: api
-    port: 8000
+    name: {{ $service }}
+    port: {{ $port }}
   # No "networking" section: the controller changes no security groups.
-  # Terraform already lets the ALB reach the pods on 8000 (alb.tf).
+  # Terraform already lets the ALB reach the pods (alb.tf).
+{{- end }}
 {{- end }}

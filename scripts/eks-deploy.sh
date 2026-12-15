@@ -33,7 +33,8 @@ QUEUE_URL="$(tf_out results_queue_url)"
 DB_HOST="$(tf_out db_address)"
 DB_SECRET_ARN="$(tf_out db_master_secret_arn)"
 VPC_ID="$(tf_out vpc_id)"
-TARGET_GROUP_ARN="$(tf_out api_target_group_arn)"
+API_TG_ARN="$(tf_out api_target_group_arn)"
+TARGET_TG_ARN="$(tf_out target_target_group_arn)"
 CONTEXT="$CLUSTER" # kubeconfig context name (--alias below)
 ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
 REGISTRY="$ACCOUNT.dkr.ecr.$REGION.amazonaws.com"
@@ -102,7 +103,8 @@ helm upgrade --install pingboard charts/pingboard \
   --set config.sqsQueueUrl="$QUEUE_URL" \
   --set database.host="$DB_HOST" \
   --set externalSecrets.rdsSecretArn="$DB_SECRET_ARN" \
-  --set targetGroupBinding.targetGroupArn="$TARGET_GROUP_ARN" \
+  --set targetGroupBindings.api="$API_TG_ARN" \
+  --set targetGroupBindings.target="$TARGET_TG_ARN" \
   --set-file target.indexHtml=target/index.html \
   --wait --timeout 5m \
   "$@"
