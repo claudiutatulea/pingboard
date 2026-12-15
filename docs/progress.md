@@ -1077,7 +1077,8 @@ Plan:
        exists inside the cluster).
 - [ ] 4. Three regions: the module used 3 times with **provider aliases**
        (eu-west-1 Ireland, us-east-1 N. Virginia, ap-southeast-1 Singapore), all
-       sending to the one queue in eu-west-1. Outage test: the target down →
+       sending to the one queue in eu-west-1. `/status` and the dashboard show
+       each monitor's latest result per region. Outage test: the target down →
        one ALERT per region.
 - [ ] 5. Drill: `dev-up.sh` / `dev-down.sh` cover it all; `check-dev.sh` checks
        results arrive from all 3 regions. Time it.
@@ -1214,3 +1215,27 @@ Design rules / decisions:
 - Console note: one security group each in N. Virginia and Singapore is the
   **default VPC's default security group**: AWS creates one in every region,
   it can't be deleted and costs nothing. Not ours.
+
+### Step 4 — Three regions (2026-12-15; paid session pending)
+- **Provider aliases** (`infra/dev/versions.tf`): one `provider "aws"` block
+  per region; the default is eu-west-1, `aws.us_east_1` already existed (the
+  CloudFront certificate), `aws.ap_southeast_1` is new. The default tags moved
+  into a local so all three use the same ones.
+- `checker.tf`: the module called 3 times, each with
+  `providers = { aws = aws.<region> }`. Three blocks, not a loop: in Terraform a
+  module's provider can't come from `for_each`. What the calls share is in one
+  local (`checker_shared`); `checker_regions` (used for the IAM ARNs) lists the
+  same 3 regions. Same two IAM roles (IAM is global), now naming 3 functions
+  and 3 log groups. Plan: 91 to add (83 + 4 per new region).
+- DevOpsAdmin: no change needed (PowerUserAccess isn't limited to regions).
+- `/status`: each monitor also has `regions`, the latest result from every
+  region that checked it in the last 10 minutes (older ones drop out, so a
+  switched-off region doesn't stay "UP" forever). SQL: `DISTINCT ON (region)`
+  keeps the newest row per region, `json_agg` makes them one JSON list per
+  monitor. The old fields (latest result from any region) are unchanged.
+- Dashboard: a **Regions** column, one green/red tag per region; hover for the
+  response time and age.
+- `check-dev.sh`: also checks `/status` lists the test monitor UP from all
+  regions. `dev-down.sh` already counted leftovers in all 3 regions (step 3).
+- Tests: 2 new API tests (newest per region, old region dropped; never checked
+  → empty list). 30 pass. Compose smoke test passes (42 s).

@@ -8,7 +8,7 @@
     :root { --up: #1a7f37; --down: #cf222e; --unknown: #8c959f; --border: #d0d7de; }
     * { box-sizing: border-box; }
     body { font-family: system-ui, sans-serif; margin: 0; background: #f6f8fa; color: #1f2328; }
-    main { max-width: 900px; margin: 2rem auto; padding: 0 1rem; }
+    main { max-width: 1100px; margin: 2rem auto; padding: 0 1rem; }
     h1 { margin: 0 0 .25rem; }
     .sub { color: #59636e; margin: 0 0 1.5rem; }
     form, table { background: #fff; border: 1px solid var(--border); border-radius: 8px; }
@@ -26,6 +26,9 @@
     .pill { display: inline-block; min-width: 4.5rem; text-align: center; padding: .15rem .6rem;
             border-radius: 999px; color: #fff; font-size: .8rem; font-weight: 600; }
     .pill.up { background: var(--up); } .pill.down { background: var(--down); } .pill.unknown { background: var(--unknown); }
+    .region { display: inline-block; margin: .1rem .2rem .1rem 0; padding: .05rem .45rem; border-radius: 4px;
+              color: #fff; font-size: .72rem; font-family: ui-monospace, monospace; white-space: nowrap; }
+    .region.up { background: var(--up); } .region.down { background: var(--down); }
     #error { color: var(--down); min-height: 1.5rem; }
     .empty { text-align: center; color: #59636e; padding: 2rem; }
   </style>
@@ -33,7 +36,7 @@
 <body>
 <main>
   <h1>Pingboard</h1>
-  <p class="sub">Uptime of your sites. Refreshes every 10 seconds.</p>
+  <p class="sub">Uptime of your sites, checked from several regions. Refreshes every 10 seconds.</p>
 
   <form id="add">
     <input name="name" placeholder="Name, e.g. Target" required maxlength="100">
@@ -43,8 +46,8 @@
   <div id="error"></div>
 
   <table>
-    <thead><tr><th>Status</th><th>Name</th><th>URL</th><th>Response</th><th>Last check</th><th></th></tr></thead>
-    <tbody id="rows"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody>
+    <thead><tr><th>Status</th><th>Regions</th><th>Name</th><th>URL</th><th>Response</th><th>Last check</th><th></th></tr></thead>
+    <tbody id="rows"><tr><td colspan="7" class="empty">Loading…</td></tr></tbody>
   </table>
 </main>
 
@@ -76,7 +79,7 @@
     if (monitors.length === 0) {
       const tr = document.createElement("tr");
       const td = cell("No monitors yet. Add one above.", "empty");
-      td.colSpan = 6;
+      td.colSpan = 7;
       tr.append(td);
       rows.append(tr);
       return;
@@ -91,6 +94,19 @@
       pill.textContent = state === "unknown" ? "pending" : state.toUpperCase();
       statusTd.append(pill);
 
+      // One small pill per region that checked this monitor recently; hover
+      // for the details. (Empty: not checked yet, or only by a local checker
+      // long ago.)
+      const regionsTd = document.createElement("td");
+      for (const r of m.regions ?? []) { // ?? []: an older API without regions
+        const tag = document.createElement("span");
+        tag.className = `region ${r.is_up ? "up" : "down"}`;
+        tag.textContent = r.region;
+        const ms = r.response_ms === null ? "no response" : `${r.response_ms} ms`;
+        tag.title = `${r.is_up ? "UP" : "DOWN"} from ${r.region}, ${ms}, ${ago(r.checked_at)}`;
+        regionsTd.append(tag);
+      }
+
       const actionTd = document.createElement("td");
       const del = document.createElement("button");
       del.className = "delete";
@@ -100,6 +116,7 @@
 
       tr.append(
         statusTd,
+        regionsTd,
         cell(m.name),
         cell(m.url, "url"),
         cell(m.response_ms === null ? "–" : `${m.response_ms} ms`),
