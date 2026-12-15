@@ -87,3 +87,20 @@ output "api_url" {
   description = "The API through CloudFront (what the dashboard page calls)."
   value       = "https://${var.dashboard_domain}/api/"
 }
+
+output "target_target_group_arn" {
+  description = "ALB target group the Load Balancer Controller fills with target pod IPs."
+  value       = aws_lb_target_group.target.arn
+}
+
+output "public_target_url" {
+  description = "The dummy target through CloudFront: what the Lambda checkers can monitor."
+  value       = "https://${var.dashboard_domain}/target/"
+}
+
+output "checker_functions" {
+  description = "The checker Lambda function in each region (region = function name)."
+  value = {
+    "eu-west-1" = module.checker_eu_west_1.function_name
+  }
+}

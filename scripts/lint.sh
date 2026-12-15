@@ -83,7 +83,7 @@ KIND_ARGS=(--values "$CHART/values-kind.yaml" --set image.tag=lint
 EKS_ARGS=(--values "$CHART/values-eks.yaml" --set image.tag=lint
   --set image.registry=registry.example --set config.sqsQueueUrl=https://sqs.example/q
   --set database.host=db.example --set externalSecrets.rdsSecretArn=arn:lint
-  --set targetGroupBinding.targetGroupArn=arn:lint
+  --set targetGroupBindings.api=arn:lint-api --set targetGroupBindings.target=arn:lint-target
   --set-file target.indexHtml=target/index.html)
 DEFAULT_ARGS=(--set image.tag=lint --set config.sqsQueueUrl=https://sqs.example/q)
 # Schemas for custom resources (ExternalSecret, SecretStore) aren't in the

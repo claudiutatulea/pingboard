@@ -205,6 +205,21 @@ resource "aws_cloudfront_distribution" "dashboard" {
     }
   }
 
+  # /target/* goes to the dummy target, through the same ALB (Phase 5): the
+  # Lambda checkers monitor https://<domain>/target/. Never cached, so an
+  # outage shows at once. Read-only, and no path rewriting (the pods serve the
+  # page at /target/ as well).
+  ordered_cache_behavior {
+    path_pattern               = "/target/*"
+    target_origin_id           = "api-alb"
+    viewer_protocol_policy     = "https-only"
+    allowed_methods            = ["GET", "HEAD"]
+    cached_methods             = ["GET", "HEAD"]
+    cache_policy_id            = data.aws_cloudfront_cache_policy.caching_disabled.id
+    origin_request_policy_id   = data.aws_cloudfront_origin_request_policy.all_viewer_except_host.id
+    response_headers_policy_id = data.aws_cloudfront_response_headers_policy.security_headers.id
+  }
+
   # Everything else: the static page from S3.
   default_cache_behavior {
     target_origin_id           = "dashboard-s3"

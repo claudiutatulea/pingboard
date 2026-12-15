@@ -1,5 +1,7 @@
 {{- if .Values.target.enabled }}
-# The dummy site to monitor: http://target:8080/ inside the cluster.
+# The dummy site to monitor: http://target:8080/ inside the cluster, and on
+# EKS also https://<domain>/target/ (CloudFront → ALB, for the Lambda checkers),
+# which is why the page is served at /target/ too.
 # Outage:   kubectl -n pingboard scale deployment target --replicas=0
 # Recovery: kubectl -n pingboard scale deployment target --replicas=1
 #           (or the next `helm upgrade`, which resets it to 1)
@@ -61,6 +63,11 @@ spec:
           volumeMounts:
             - name: files
               mountPath: /usr/share/nginx/html/index.html
+              subPath: index.html
+              readOnly: true
+            # The same page at /target/: the ALB forwards /target/* unchanged.
+            - name: files
+              mountPath: /usr/share/nginx/html/target/index.html
               subPath: index.html
               readOnly: true
             - name: tmp

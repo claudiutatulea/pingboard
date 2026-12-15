@@ -7,7 +7,7 @@
 #   IMAGE_TAG=<full git sha> bash scripts/dev-up.sh
 #
 # COSTS MONEY while up (~$0.27/hour): it asks before applying. Tear down with
-# scripts/dev-down.sh.
+# scripts/dev-down.sh. Needs the venv active (the Lambda build uses its pip).
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -22,6 +22,9 @@ mmss() { printf '%dm%02ds' $(($1 / 60)) $(($1 % 60)); }
 
 echo "==> [dev-up] Clock check"
 bash scripts/check-clock.sh
+
+echo "==> [dev-up] Lambda package (the plan reads it)"
+bash scripts/build-lambda.sh
 
 echo "==> [dev-up] terraform plan (infra/dev)"
 # A saved plan: exactly what is shown here is what gets applied.

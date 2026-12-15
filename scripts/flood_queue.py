@@ -1,8 +1,8 @@
 """Flood the results queue with fake check results, to watch KEDA scale the workers.
 
-Not run directly: scripts/flood-queue.sh pipes it into the checker pod, which
-already has the queue settings and, on EKS, the only IAM role that may send to
-the queue. So the test needs no extra permissions anywhere.
+On kind, scripts/flood-queue.sh pipes it into the checker pod, which already
+has the queue settings. On EKS (no checker pod since Phase 5) run it from the
+VM with your own AWS credentials: see flood-queue.sh.
 
 The fake results are "up" and dated a year ago, one millisecond apart: each one
 is a new row for the worker to save, but the monitor's current status doesn't
