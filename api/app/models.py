@@ -33,12 +33,24 @@ class Check(BaseModel):
     is_up: bool
 
 
+class RegionStatus(BaseModel):
+    """A monitor's latest result from one region."""
+
+    region: str
+    is_up: bool
+    checked_at: datetime
+    response_ms: int | None
+
+
 class MonitorStatus(BaseModel):
     """One line of the public /status summary."""
 
     id: int
     name: str
     url: str
+    # The latest result from any region:
     is_up: bool | None  # None = not checked yet
     last_checked_at: datetime | None
     response_ms: int | None
+    # The latest result from each region that checked it recently, by region name.
+    regions: list[RegionStatus] = []

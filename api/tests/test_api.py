@@ -64,6 +64,29 @@ def test_status_shows_latest_result(client):
     assert by_name["Never checked"]["is_up"] is None
 
 
+def test_status_shows_latest_result_per_region(client):
+    create(client)
+    store.add_check(1, status_code=200, response_ms=40, is_up=True, region="us-east-1")
+    store.add_check(1, status_code=None, response_ms=None, is_up=False, region="us-east-1")
+    store.add_check(1, status_code=200, response_ms=30, is_up=True, region="eu-west-1")
+    # A region that last reported an hour ago isn't checking it any more.
+    with store._conn() as conn:
+        conn.execute(
+            "INSERT INTO checks (monitor_id, region, checked_at, status_code, response_ms, is_up)"
+            " VALUES (1, 'ap-southeast-1', now() - interval '1 hour', 200, 300, true)"
+        )
+
+    [status] = client.get("/status").json()
+    regions = [(r["region"], r["is_up"]) for r in status["regions"]]
+    assert regions == [("eu-west-1", True), ("us-east-1", False)]  # newest per region, by name
+
+
+def test_status_regions_empty_when_never_checked(client):
+    create(client)
+    [status] = client.get("/status").json()
+    assert status["regions"] == []
+
+
 def test_checks_include_region(client):
     create(client)
     store.add_check(1, status_code=200, response_ms=40, is_up=True, region="us-east-1")

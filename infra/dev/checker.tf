@@ -4,15 +4,28 @@
 #
 # IAM is global (one role serves every region); the function, its log group
 # and its schedule are regional: the module infra/modules/checker-region,
-# used once per region below.
+# used once per region below, each time with that region's provider.
 #
 # Cost: free tier (1 million Lambda requests and 14 million scheduler
 # invocations a month; 3 regions × 1/minute ≈ 130,000 a month), logs a few MB.
 
 locals {
   checker_name = "${local.name}-checker" # pingboard-dev-checker, in every region
-  # Regions the checker runs in (step 4 adds two more, with a module call each).
-  checker_regions = ["eu-west-1"]
+  # Regions the checker runs in: Ireland, N. Virginia, Singapore. The IAM
+  # policies below are built from this list; keep it in step with the module
+  # calls at the bottom (one per region: a module's provider can't come from a
+  # loop, so `for_each` over regions isn't possible in Terraform).
+  checker_regions = ["eu-west-1", "us-east-1", "ap-southeast-1"]
+  # What every module call shares (only the provider differs).
+  checker_shared = {
+    name               = local.checker_name
+    zip_path           = local.checker_zip
+    execution_role_arn = aws_iam_role.checker_lambda.arn
+    scheduler_role_arn = aws_iam_role.checker_scheduler.arn
+    api_url            = "https://${var.dashboard_domain}/api"
+    queue_url          = aws_sqs_queue.results.url
+    queue_region       = var.aws_region
+  }
   # Built by scripts/build-lambda.sh (dev-up.sh runs it before Terraform).
   checker_zip = "${path.root}/../../build/lambda/checker.zip"
   account_id  = data.aws_caller_identity.current.account_id
@@ -100,21 +113,51 @@ resource "aws_iam_role_policy" "checker_scheduler" {
 }
 
 # --- One region's checker per module call ---
+# Every call passes one provider (= one region) as the module's `aws`. All
+# three send to the one queue in eu-west-1 and read the same public API.
 
 module "checker_eu_west_1" {
-  source = "../modules/checker-region"
-  # The stack's default provider is eu-west-1. Step 4 adds aliased providers
-  # (us-east-1, ap-southeast-1) and passes one to each module call.
-  providers = { aws = aws }
+  source    = "../modules/checker-region"
+  providers = { aws = aws } # the default provider: eu-west-1
 
-  name               = local.checker_name
-  zip_path           = local.checker_zip
-  execution_role_arn = aws_iam_role.checker_lambda.arn
-  scheduler_role_arn = aws_iam_role.checker_scheduler.arn
-  api_url            = "https://${var.dashboard_domain}/api"
-  queue_url          = aws_sqs_queue.results.url
-  queue_region       = var.aws_region
+  name               = local.checker_shared.name
+  zip_path           = local.checker_shared.zip_path
+  execution_role_arn = local.checker_shared.execution_role_arn
+  scheduler_role_arn = local.checker_shared.scheduler_role_arn
+  api_url            = local.checker_shared.api_url
+  queue_url          = local.checker_shared.queue_url
+  queue_region       = local.checker_shared.queue_region
 
-  # The role's policy must exist before the first scheduled run.
+  # The roles' policies must exist before the first scheduled run.
+  depends_on = [aws_iam_role_policy.checker_lambda, aws_iam_role_policy.checker_scheduler]
+}
+
+module "checker_us_east_1" {
+  source    = "../modules/checker-region"
+  providers = { aws = aws.us_east_1 } # N. Virginia
+
+  name               = local.checker_shared.name
+  zip_path           = local.checker_shared.zip_path
+  execution_role_arn = local.checker_shared.execution_role_arn
+  scheduler_role_arn = local.checker_shared.scheduler_role_arn
+  api_url            = local.checker_shared.api_url
+  queue_url          = local.checker_shared.queue_url
+  queue_region       = local.checker_shared.queue_region
+
+  depends_on = [aws_iam_role_policy.checker_lambda, aws_iam_role_policy.checker_scheduler]
+}
+
+module "checker_ap_southeast_1" {
+  source    = "../modules/checker-region"
+  providers = { aws = aws.ap_southeast_1 } # Singapore
+
+  name               = local.checker_shared.name
+  zip_path           = local.checker_shared.zip_path
+  execution_role_arn = local.checker_shared.execution_role_arn
+  scheduler_role_arn = local.checker_shared.scheduler_role_arn
+  api_url            = local.checker_shared.api_url
+  queue_url          = local.checker_shared.queue_url
+  queue_region       = local.checker_shared.queue_region
+
   depends_on = [aws_iam_role_policy.checker_lambda, aws_iam_role_policy.checker_scheduler]
 }

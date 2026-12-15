@@ -101,6 +101,8 @@ output "public_target_url" {
 output "checker_functions" {
   description = "The checker Lambda function in each region (region = function name)."
   value = {
-    "eu-west-1" = module.checker_eu_west_1.function_name
+    "eu-west-1"      = module.checker_eu_west_1.function_name
+    "us-east-1"      = module.checker_us_east_1.function_name
+    "ap-southeast-1" = module.checker_ap_southeast_1.function_name
   }
 }

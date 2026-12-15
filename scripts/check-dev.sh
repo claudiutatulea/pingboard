@@ -133,6 +133,13 @@ if [ -n "$id" ]; then
   for region in "${regions[@]}"; do
     check "result from the $region Lambda arrived, target UP" eventually 150 result_up_from "$region"
   done
+  # The public summary: the monitor UP from exactly these regions.
+  want=$(printf '%s\n' "${regions[@]}" | jq -R . | jq -cs 'sort')
+  status_up_from_all() {
+    apicurl "$api/status" | jq -e --argjson id "$id" --argjson want "$want" \
+      '.[] | select(.id == $id) | ([.regions[] | select(.is_up) | .region] | sort) == $want' >/dev/null
+  }
+  check "/status shows it UP from all ${#regions[@]} regions" eventually 30 status_up_from_all
   check "monitor deleted" test "$(code --resolve "$domain:443:$ip" -X DELETE "$api/monitors/$id")" = 204
 fi
 

@@ -17,30 +17,41 @@ provider "aws" {
   region = var.aws_region
 
   default_tags {
-    tags = {
-      Project     = var.project
-      Environment = var.environment
-      Stack       = "dev"
-      ManagedBy   = "Terraform"
-      Repo        = "pingboard/infra/dev"
-    }
+    tags = local.default_tags
   }
 }
 
-# A second configuration of the same provider, for us-east-1. Resources use it
-# only when they say `provider = aws.us_east_1` (the ACM certificate for
-# CloudFront, which only accepts certificates from that region).
+# More configurations of the same provider, one per extra region (an "alias").
+# A resource uses one only when it says `provider = aws.us_east_1`; a module
+# gets one with `providers = { aws = aws.us_east_1 }` (checker.tf).
+#   us-east-1: the ACM certificate for CloudFront (it only accepts certificates
+#   from that region), and a checker.
+#   ap-southeast-1 (Singapore): a checker.
 provider "aws" {
   alias  = "us_east_1"
   region = "us-east-1"
 
   default_tags {
-    tags = {
-      Project     = var.project
-      Environment = var.environment
-      Stack       = "dev"
-      ManagedBy   = "Terraform"
-      Repo        = "pingboard/infra/dev"
-    }
+    tags = local.default_tags
+  }
+}
+
+provider "aws" {
+  alias  = "ap_southeast_1"
+  region = "ap-southeast-1"
+
+  default_tags {
+    tags = local.default_tags
+  }
+}
+
+# The same tags on everything, in every region (one place to change them).
+locals {
+  default_tags = {
+    Project     = var.project
+    Environment = var.environment
+    Stack       = "dev"
+    ManagedBy   = "Terraform"
+    Repo        = "pingboard/infra/dev"
   }
 }

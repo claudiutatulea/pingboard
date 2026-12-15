@@ -97,22 +97,43 @@ def list_checks(monitor_id: int, limit: int) -> list[Check]:
         ).fetchall()
 
 
+# A region counts as "checking this monitor" if it sent a result this recently.
+# Older results (a region switched off, the Compose checker of last week) drop
+# out of the per-region list instead of showing a stale UP forever.
+REGION_WINDOW = "10 minutes"
+
+
 def status_summary() -> list[MonitorStatus]:
-    """Every monitor plus its latest check (or NULLs if never checked)."""
+    """Every monitor plus its latest check (or NULLs if never checked), and the
+    latest check from each region that checked it in the last REGION_WINDOW."""
     with _conn() as conn:
         cur = conn.cursor(row_factory=class_row(MonitorStatus))
         # LEFT JOIN LATERAL = "for each monitor, run this subquery";
         # LEFT keeps monitors that have no checks yet.
+        # Regions: DISTINCT ON (region) keeps the first row of each region in
+        # the ORDER BY, i.e. the newest; json_agg turns those rows into one JSON
+        # array per monitor (psycopg gives it to Python as a list of dicts).
         return cur.execute(
             """SELECT m.id, m.name, m.url,
-                      c.is_up, c.checked_at AS last_checked_at, c.response_ms
+                      c.is_up, c.checked_at AS last_checked_at, c.response_ms,
+                      r.regions
                FROM monitors m
                LEFT JOIN LATERAL (
                    SELECT is_up, checked_at, response_ms FROM checks
                    WHERE monitor_id = m.id
                    ORDER BY checked_at DESC, id DESC LIMIT 1
                ) c ON true
-               ORDER BY m.id"""
+               LEFT JOIN LATERAL (
+                   SELECT coalesce(json_agg(latest ORDER BY latest.region), '[]') AS regions
+                   FROM (
+                       SELECT DISTINCT ON (region) region, is_up, checked_at, response_ms
+                       FROM checks
+                       WHERE monitor_id = m.id AND checked_at > now() - %s::interval
+                       ORDER BY region, checked_at DESC, id DESC
+                   ) latest
+               ) r ON true
+               ORDER BY m.id""",
+            (REGION_WINDOW,),
         ).fetchall()
 
 
