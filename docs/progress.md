@@ -1075,7 +1075,7 @@ Plan:
        EKS. A **public target** for the Lambdas to monitor: `/target/` on our
        domain via CloudFront → ALB → the target pods (`http://target:8080/` only
        exists inside the cluster).
-- [ ] 4. Three regions: the module used 3 times with **provider aliases**
+- [x] 4. Three regions: the module used 3 times with **provider aliases**
        (eu-west-1 Ireland, us-east-1 N. Virginia, ap-southeast-1 Singapore), all
        sending to the one queue in eu-west-1. `/status` and the dashboard show
        each monitor's latest result per region. Outage test: the target down →
@@ -1216,7 +1216,7 @@ Design rules / decisions:
   **default VPC's default security group**: AWS creates one in every region,
   it can't be deleted and costs nothing. Not ours.
 
-### Step 4 — Three regions (2026-12-15; paid session pending)
+### Step 4 — Three regions (2026-12-15, AWS session 2026-12-16)
 - **Provider aliases** (`infra/dev/versions.tf`): one `provider "aws"` block
   per region; the default is eu-west-1, `aws.us_east_1` already existed (the
   CloudFront certificate), `aws.ap_southeast_1` is new. The default tags moved
@@ -1239,3 +1239,38 @@ Design rules / decisions:
   regions. `dev-down.sh` already counted leftovers in all 3 regions (step 3).
 - Tests: 2 new API tests (newest per region, old region dropped; never checked
   → empty list). 30 pass. Compose smoke test passes (42 s).
+- Before the session: the Python dependencies were bumped by hand (#42), because
+  Dependabot's #35 dated from before `jobs/requirements-lambda.txt` existed, and
+  `@dependabot recreate` never started a job (Dependabot's runs show up under
+  Actions → "Dependabot Updates"). Dependabot closed #35 itself after the merge
+  and opened #43 (fastapi 0.168.0), merged too. GitHub's dependency graph now
+  lists `jobs/requirements-lambda.txt` among the manifests it reads, so the
+  next httpx2 update should cover it too (to confirm then).
+- Paid session (dev-up): apply 14m48s, deploy 3m24s, checks 1m35s, total
+  19m47s, all passed for 3 regions. dev-down: 91 destroyed in 6m57s; Lambda
+  functions, log groups (counted by dev-down) and schedules: 0 in all 3 regions.
+- What we saw:
+  - Every region runs every minute, 104 MB of 256 used. A round with no
+    monitors takes ~180 ms in Ireland, ~300 ms in N. Virginia and ~900 ms in
+    Singapore: fetching the monitor list means a trip to the API in Ireland.
+  - 34 "Could not fetch monitors" errors per region before the app was
+    deployed (as in step 3: the schedules start as soon as they exist).
+  - A new monitor on the public target: UP from all 3 regions within 55 s.
+  - Outage: target scaled to 0 → `ALERT ... is DOWN from ap-southeast-1`,
+    `... eu-west-1`, `... us-east-1` (status 503) within 44 s: exactly 3, no
+    repeats. Back to 1 → 3 RECOVERED lines within 44 s. The order is simply the
+    order the regions' schedules fire in.
+  - Response times per region show where things live: google.ro and
+    github.com ~85 ms everywhere (servers near every region); our `/target/`
+    ~50 ms from Ireland, ~170 ms from N. Virginia, ~700 ms from Singapore
+    (CloudFront is near, but the origin ALB is in Ireland); netflix.com
+    ~2.7 s from Singapore. yahoo.com is DOWN everywhere: it answers 404/429 to
+    requests from AWS addresses (it treats them as bots), not a network issue.
+  - IAM, simulated with 3 regions: the Lambda role may send to the queue and
+    write logs in the 3 regions only (reading/deleting messages, other regions:
+    denied); the scheduler role may invoke only `pingboard-dev-checker` in the
+    3 regions (another region or function: denied).
+- Idea for Phase 8 (chaos): no real site is reliably "up on one continent,
+  down on others", so make one: a CloudFront function on `/target/*` that
+  answers 403 when `CloudFront-Viewer-Country` is Singapore (geo-blocking, as
+  real sites do it) → red from ap-southeast-1 only, one ALERT from there.
