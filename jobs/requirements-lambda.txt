@@ -1,4 +1,4 @@
 # What the Lambda zip needs on top of the Lambda Python runtime, which already
 # includes boto3. Same pin as requirements.txt (Dependabot updates both).
 # HTTP client: pings the monitored URLs and calls the API.
-httpx2==2.18.0
+httpx2==2.18.1
