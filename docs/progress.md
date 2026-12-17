@@ -1080,7 +1080,7 @@ Plan:
        sending to the one queue in eu-west-1. `/status` and the dashboard show
        each monitor's latest result per region. Outage test: the target down →
        one ALERT per region.
-- [ ] 5. Drill: `dev-up.sh` / `dev-down.sh` cover it all; `check-dev.sh` checks
+- [x] 5. Drill: `dev-up.sh` / `dev-down.sh` cover it all; `check-dev.sh` checks
        results arrive from all 3 regions. Time it.
 
 Out of scope: alert e-mails (SNS/SES: Phase 8, with chaos testing), "down only
@@ -1274,3 +1274,61 @@ Design rules / decisions:
   down on others", so make one: a CloudFront function on `/target/*` that
   answers 403 when `CloudFront-Viewer-Country` is Singapore (geo-blocking, as
   real sites do it) → red from ap-southeast-1 only, one ALERT from there.
+
+### Step 5 — Drill: 3 regions up and down, one command each (2026-12-17)
+- No code changes for the drill: the step 4 session (2026-12-16) was round 1,
+  round 2 ran the same scripts again, from a docs-only branch with main's
+  images (CI builds images for every merge, docs-only ones included).
+
+  | | Round 1 (step 4) | Round 2 |
+  |---|---|---|
+  | apply (91 resources) | 14m48s | 11m33s |
+  | deploy | 3m24s | 3m43s |
+  | checks (all passed) | 1m35s | 2m46s |
+  | **up, total** | **19m47s** | **18m02s** |
+  | destroy (91 resources) | 6m57s | 6m53s |
+  | left behind | nothing | nothing |
+
+- The checks' time varies with when in the minute the 3 schedules fire:
+  check-dev waits for the first result from each region.
+- After round 2's checks: every region ran one round per minute, no errors.
+- dev-down's leftover check covers the Lambda functions and log groups in all
+  3 regions; the schedules were checked by hand in round 1 (0 everywhere).
+- README updated: Phase 5 ✅, status, cost (~20 min up, ~7 down), the
+  architecture diagram (the checkers read the monitor list through CloudFront).
+
+## Phase 5 — Review
+- The checker runs as a Lambda function in 3 regions (Ireland, N. Virginia,
+  Singapore), every minute via EventBridge Scheduler, and sends results to the
+  one SQS queue in Ireland; the workers on EKS store them. Locally (Compose,
+  kind) the same code runs as a container in a loop: one `run_round` function,
+  two ways to call it.
+- Results are per region all the way: the `region` column, up/down judged per
+  monitor and region, ALERT/RECOVERED per region, `/status` and the dashboard
+  showing each region's latest result.
+- Terraform: a module for one region, called 3 times with provider aliases
+  (a module's provider can't come from a loop). IAM stays global: two roles
+  for all regions. Log groups created by Terraform, with retention, so
+  nothing survives `destroy`.
+- IAM, both verified in the policy simulator: the function's role (send to the
+  queue, write its own logs in the 3 regions) and the scheduler's role (invoke
+  the 3 checker functions, only from our account). The checker pod's Pod
+  Identity role on EKS is gone with the pod.
+- Testing without AWS: the zip is reproducible and runs locally and in CI in
+  AWS's own Lambda image against Compose; the AWS sessions only confirm.
+- Cost: the Lambdas and schedules stay in the free tier (≈130,000 invocations
+  and ≈65,000 GB-seconds a month even if left on); the session cost is still
+  ~$0.27/hour, all EKS/RDS/ALB.
+- Carried forward:
+  - The Lambdas start before the app is deployed (schedules run as soon as
+    Terraform creates them): ~35 harmless errors per region per `dev-up`.
+    Fine for dev; for prod (Phase 7), create the schedules disabled and
+    enable them after the deploy, or deploy the app first.
+  - Every check reads the monitor list from the API in Ireland: ~0.9 s per
+    round from Singapore. Fine at this size.
+  - Lambda code is deployed by Terraform from a zip built on the VM; Phase 7
+    moves that into CI/CD.
+  - Phase 8: geo-blocking on `/target/*` (403 for Singapore only) to see a
+    one-region outage; alert e-mails (SNS/SES).
+  - Still open from Phase 4: private nodes and HTTPS to the ALB (Phase 7), the
+    RDS password reloader, pinned versions updated by hand.
