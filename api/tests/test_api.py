@@ -93,3 +93,40 @@ def test_checks_include_region(client):
     store.add_check(1, status_code=200, response_ms=30, is_up=True)
 
     assert [c["region"] for c in client.get("/monitors/1/checks").json()] == ["local", "us-east-1"]
+
+
+def scrape(client) -> dict:
+    """GET /metrics, parsed like Prometheus does: {(name, labels): value}."""
+    from prometheus_client.parser import text_string_to_metric_families
+
+    r = client.get("/metrics")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/plain")
+    return {
+        (s.name, tuple(sorted(s.labels.items()))): s.value
+        for family in text_string_to_metric_families(r.text)
+        for s in family.samples
+    }
+
+
+def test_metrics_per_monitor_and_region(client):
+    create(client, name="Example")
+    store.add_check(1, status_code=200, response_ms=250, is_up=True, region="eu-west-1")
+    store.add_check(1, status_code=None, response_ms=None, is_up=False, region="us-east-1")
+
+    m = scrape(client)
+    eu = (("monitor", "Example"), ("monitor_id", "1"), ("region", "eu-west-1"))
+    us = (("monitor", "Example"), ("monitor_id", "1"), ("region", "us-east-1"))
+    assert m[("pingboard_monitors", ())] == 1
+    assert m[("pingboard_monitor_up", eu)] == 1
+    assert m[("pingboard_monitor_up", us)] == 0
+    assert m[("pingboard_monitor_response_seconds", eu)] == 0.25
+    assert ("pingboard_monitor_response_seconds", us) not in m  # no response, no number
+    assert m[("pingboard_monitor_last_check_timestamp_seconds", eu)] > 1.7e9  # a Unix time
+
+
+def test_metrics_without_checks(client):
+    create(client)
+    m = scrape(client)
+    assert m[("pingboard_monitors", ())] == 1
+    assert not any(name == "pingboard_monitor_up" for name, _ in m)

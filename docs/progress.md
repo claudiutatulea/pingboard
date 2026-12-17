@@ -1336,7 +1336,7 @@ Design rules / decisions:
 ## Phase 6 — Monitoring: Ansible, Prometheus, Grafana
 
 Plan:
-- [ ] 1. App metrics (€0): the API gets `/metrics` in Prometheus' text format:
+- [x] 1. App metrics (€0): the API gets `/metrics` in Prometheus' text format:
        gauges computed from Postgres (each monitor's up/down and response time
        per region, the age of each region's latest result), so any API pod
        gives the same answer and Prometheus can scrape it through the public
@@ -1389,3 +1389,30 @@ Design rules / decisions:
   volume; CloudWatch API reads by the exporter (GetMetricData is ~$0.01 per
   1,000 metrics: a few cents per session at a 5-minute interval). The session
   goes from ~$0.27 to ~$0.30/hour.
+
+### Step 1 — App metrics: the API's `/metrics` (2026-12-17)
+- `prometheus-client` 0.27.0 (Prometheus' official Python client) in the API.
+  `GET /metrics` serves the **text exposition format**: one
+  `name{label="value"} number` line per time series, plus `# HELP` / `# TYPE`
+  lines. Prometheus fetches ("scrapes") it on a schedule and stores the values.
+- `api/app/metrics.py`: a **custom collector**: the registry calls its
+  `collect()` on every scrape, which reads the same data as `/status`:
+  - `pingboard_monitors`: number of monitors
+  - `pingboard_monitor_up{monitor_id, monitor, region}`: 1 up, 0 down
+  - `pingboard_monitor_response_seconds{...}`: base units (seconds), the
+    Prometheus convention; missing when there was no response
+  - `pingboard_monitor_last_check_timestamp_seconds{...}`: *when*, not *how
+    long ago* (also a convention: the age is `time() - ...` in a query)
+- Why from Postgres and not counters in memory: on EKS several API pods sit
+  behind the ALB, and Prometheus (outside the cluster, through CloudFront)
+  reaches a random one each time; in-memory numbers would jump between pods.
+  For the same reason it uses its own registry, without the default
+  per-process metrics.
+- A region that stops reporting disappears from the metrics after 10 minutes
+  (the `/status` window): in PromQL that's a missing series, which an alert
+  rule can catch later with `absent()` (Phase 8).
+- Public like `/status` (same data). CloudFront doesn't cache `/api/*`, so
+  each scrape gets fresh numbers. `check-dev.sh` checks it through CloudFront.
+- Tests: 2 new (values per monitor and region, parsed with the client's own
+  parser; nothing per region before the first check). 32 pass. Lint and the
+  Compose smoke test pass.

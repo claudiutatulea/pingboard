@@ -112,6 +112,9 @@ check "ALB NOT reachable directly (only CloudFront may connect)" \
 api="https://$domain/api"
 check "GET $api/status answers 200" \
   test "$(code --resolve "$domain:443:$ip" "$api/status")" = 200
+# Prometheus scrapes this from the monitoring box (Phase 6).
+check "GET $api/metrics serves Prometheus metrics" \
+  bash -c "curl -s -m 10 --resolve '$domain:443:$ip' '$api/metrics' | grep -q '^pingboard_monitors '"
 target_url="https://$domain/target/"
 check "public target $target_url answers 200 (what the Lambdas monitor)" \
   eventually 60 test "$(code --resolve "$domain:443:$ip" "$target_url")" = 200
