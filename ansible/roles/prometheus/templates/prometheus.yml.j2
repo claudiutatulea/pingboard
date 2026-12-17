@@ -1,0 +1,27 @@
+# {{ ansible_managed }}
+# What Prometheus scrapes, and how often.
+
+global:
+  scrape_interval: {{ prometheus_scrape_interval }}
+  evaluation_interval: {{ prometheus_scrape_interval }}
+
+scrape_configs:
+  # Prometheus' own metrics (scrapes, storage, queries).
+  - job_name: prometheus
+    static_configs:
+      - targets: ["{{ prometheus_listen_address }}"]
+
+  # Machine metrics of this box (node_exporter).
+  - job_name: node
+    static_configs:
+      - targets: {{ prometheus_node_targets | to_json }}
+
+  # The Pingboard API: monitors, up/down and response time per region.
+  # The values come from the database and change once a minute per region:
+  # every 30 s is enough.
+  - job_name: pingboard
+    scrape_interval: 30s
+    scheme: {{ prometheus_pingboard_api.scheme }}
+    metrics_path: {{ prometheus_pingboard_api.metrics_path }}
+    static_configs:
+      - targets: ["{{ prometheus_pingboard_api.target }}"]

@@ -1,0 +1,26 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Prometheus (metrics collection and storage)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=prometheus
+Group=prometheus
+ExecStart=/usr/local/bin/prometheus \
+  --config.file=/etc/prometheus/prometheus.yml \
+  --storage.tsdb.path=/var/lib/prometheus \
+  --storage.tsdb.retention.time={{ prometheus_retention }} \
+  --web.listen-address={{ prometheus_listen_address }}
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+
+# Hardening: read-only system, except its own data directory.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/prometheus
+
+[Install]
+WantedBy=multi-user.target

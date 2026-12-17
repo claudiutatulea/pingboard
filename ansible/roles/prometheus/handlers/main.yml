@@ -1,0 +1,13 @@
+# Restart: needed for a new binary or unit file (the process must change).
+- name: Restart prometheus
+  ansible.builtin.systemd_service:
+    name: prometheus
+    state: restarted
+    daemon_reload: true
+
+# Reload: systemd runs the unit's ExecReload (SIGHUP); Prometheus re-reads its
+# config without stopping, so no gap in the scraping.
+- name: Reload prometheus
+  ansible.builtin.systemd_service:
+    name: prometheus
+    state: reloaded

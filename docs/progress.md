@@ -1448,3 +1448,29 @@ Design rules / decisions:
   ansible-core itself (DSA key support in a library it imports; not our code),
   and "remote_tmp did not exist" (Ansible creating `/root/.ansible/tmp` on the
   first `become` run; once).
+
+### Step 2b — Role `prometheus` on vm1 (2026-12-17)
+- Prometheus 3.17.0, same install pattern as node_exporter (checksum per CPU
+  type, system user, hardened systemd unit), plus:
+  - two directories created in one **loop**: `/etc/prometheus` (root writes
+    the config, prometheus reads) and `/var/lib/prometheus` (its data; the
+    only writable path in the unit). Retention 7 days, localhost only.
+  - the config from a template with **`validate: promtool check config %s`**:
+    Ansible renders it to a temp file, promtool checks it, only then is it
+    installed.
+  - two handlers: **restart** (new binary or unit) and **reload** (config:
+    systemd's `ExecReload` sends SIGHUP, Prometheus re-reads its config
+    without stopping).
+- Scrape jobs: `prometheus` (itself), `node` (node_exporter), `pingboard` (the
+  API's `/metrics`, every 30 s). The API's address is a role default (the
+  public URL, for AWS) **overridden in the local inventory** (the Compose
+  stack on this VM, `http://192.168.56.9:8081/api/metrics`).
+- Tried on vm1: install, then a second run with `changed=0`;
+  `-e prometheus_scrape_interval=20s` → config changed, "Reload prometheus"
+  (no restart); `-e prometheus_scrape_interval=banana` → promtool rejected the
+  temp file ("not a valid duration string"), the task failed with nothing
+  changed, Prometheus kept running on the old config; a normal run restored
+  15 s (reload again).
+- Through an SSH tunnel (`ssh -N -L 9090:127.0.0.1:9090 vm1`): all 3 targets
+  UP; `pingboard_monitor_up` has 9 series (one per monitor, region `local`).
+- Reminder: activate the venv first, or `ansible-playbook` is apt's 2.20.

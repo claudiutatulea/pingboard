@@ -8,3 +8,11 @@ all:
         vm1:
           ansible_host: 192.168.56.11
           ansible_user: vboxuser
+      vars:
+        # Override of the prometheus role's default (the public URL on AWS):
+        # locally, scrape the Compose stack on this VM, through the
+        # dashboard's /api proxy.
+        prometheus_pingboard_api:
+          scheme: http
+          target: 192.168.56.9:8081
+          metrics_path: /api/metrics
