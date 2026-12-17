@@ -1332,3 +1332,60 @@ Design rules / decisions:
     one-region outage; alert e-mails (SNS/SES).
   - Still open from Phase 4: private nodes and HTTPS to the ALB (Phase 7), the
     RDS password reloader, pinned versions updated by hand.
+
+## Phase 6 — Monitoring: Ansible, Prometheus, Grafana
+
+Plan:
+- [ ] 1. App metrics (€0): the API gets `/metrics` in Prometheus' text format:
+       gauges computed from Postgres (each monitor's up/down and response time
+       per region, the age of each region's latest result), so any API pod
+       gives the same answer and Prometheus can scrape it through the public
+       URL. Tests.
+- [ ] 2. Ansible basics, locally (€0): `ansible/` in this repo (same layout as
+       the existing lab project: ansible.cfg, inventory, roles, playbooks,
+       requirements.yml with pinned collections), ansible-lint in lint.sh/CI.
+       Roles: `common` (baseline), `node_exporter`, `prometheus`,
+       `blackbox_exporter`, `grafana`. Binaries from the official releases,
+       verified by SHA-256; Grafana from its signed apt repository; systemd
+       units from templates; handlers restart only what changed. Run twice
+       against a local VM: the second run must report **0 changed**
+       (idempotence).
+- [ ] 3. The box on AWS (paid session): Terraform `infra/dev/monitoring.tf`: a
+       small ARM EC2 instance (Ubuntu LTS) in a public subnet of the dev VPC,
+       SSH only from your current IP (looked up at apply time, never
+       committed), no other inbound port; Grafana and Prometheus reached
+       through an **SSH tunnel**. Ansible finds the box through the **aws_ec2
+       dynamic inventory** (by tag), not a hard-coded IP. IAM: an instance
+       profile role for the box (step 4's CloudWatch reads, nothing else);
+       the TerraformCaller policy gets the instance-profile permissions (you
+       apply that as root).
+- [ ] 4. AWS metrics: CloudWatch → Prometheus through an exporter (YACE):
+       SQS queue depth and age + the DLQ, the Lambdas in all 3 regions
+       (invocations, errors, duration), ALB 5xx and latency, RDS CPU and
+       connections. Grafana dashboards as code (JSON in the repo, provisioned
+       by Ansible): app, AWS, the box itself.
+- [ ] 5. Drill: `dev-up.sh` runs the playbook after the deploy,
+       `check-dev.sh` checks every Prometheus target is UP and Grafana
+       answers; up and down twice, timed. README, review, release.
+
+Out of scope: alerting rules and notifications (Phase 8, with chaos
+testing), long-term metrics storage (the box is destroyed with the dev stack;
+dashboards are code, data is disposable), scraping pods inside the cluster
+directly (needs cluster credentials on the box; the API's `/metrics` covers
+the app).
+
+Done when: one `dev-up` brings up the monitoring box configured by Ansible,
+Grafana shows the app (per monitor and region), the AWS services and the box,
+the playbook is idempotent, and `dev-down` leaves nothing.
+
+Design rules / decisions:
+- **Ansible configures, Terraform creates**: Terraform makes the instance, its
+  network and IAM; Ansible everything inside it. Re-running either is safe.
+- **No open ports but SSH, and SSH only from your IP**: Grafana (3000) and
+  Prometheus (9090) listen on localhost; `ssh -L` brings them to the VM.
+- **Pinned and verified**: exporter and Prometheus versions pinned in role
+  defaults with their SHA-256; collections pinned in requirements.yml.
+- Cost: t4g.small (~$0.02/hour) + its public IPv4 ($0.005/hour) + a small EBS
+  volume; CloudWatch API reads by the exporter (GetMetricData is ~$0.01 per
+  1,000 metrics: a few cents per session at a 5-minute interval). The session
+  goes from ~$0.27 to ~$0.30/hour.
