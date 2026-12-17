@@ -1,0 +1,3 @@
+# ansible-lint settings. "production": the strictest built-in rule set
+# (fully qualified module names, named tasks, explicit file modes, ...).
+profile: production

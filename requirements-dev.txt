@@ -3,3 +3,7 @@
 -r api/requirements-dev.txt
 -r jobs/requirements-dev.txt
 ruff==0.17.7
+# Ansible (Phase 6): pinned here so the VM and CI use the same version. With the
+# venv active, these `ansible*` commands come first in PATH (before apt's).
+ansible-core==2.22.1
+ansible-lint==26.11.1

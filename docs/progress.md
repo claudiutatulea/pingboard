@@ -1416,3 +1416,35 @@ Design rules / decisions:
 - Tests: 2 new (values per monitor and region, parsed with the client's own
   parser; nothing per region before the first check). 32 pass. Lint and the
   Compose smoke test pass.
+
+### Step 2a — Ansible: the `ansible/` folder, `common` + `node_exporter` on vm1 (2026-12-17)
+- Tools: ansible-core 2.22.1 and ansible-lint 26.11.1 pinned in
+  `requirements-dev.txt` (the venv's `ansible-*` come before apt's 2.20 in
+  PATH). `lint.sh` (and so CI) runs ansible-lint with the **production**
+  profile, the strictest built-in one: fully qualified module names, every
+  task named, explicit file modes...
+- `ansible/`, same layout as the lab project: `ansible.cfg` (read from the
+  current directory, so run from `ansible/`), `inventory/local.yml` (group
+  `monitoring` = vm1, 192.168.56.11, from the Ansible lab), `playbooks/`,
+  `roles/`. Two changes from the lab's config: `StrictHostKeyChecking=accept-new`
+  instead of no host key checking (trust a new host once, refuse if its key
+  changes), and `pipelining` (faster).
+- Access: this VM got its own SSH key; vm1 accepts keys only, so the public key
+  went into vm1's `authorized_keys` through the lab's control node (.10).
+  Sudo on vm1 asks for a password: `-K`.
+- Role `common`: base packages, package list refreshed at most hourly (so a
+  re-run isn't a change).
+- Role `node_exporter`, the pattern every Prometheus component will follow:
+  system user → download with **SHA-256 checksum** (amd64/arm64 picked from
+  the `architecture` fact) → unpack (`creates:`: only once) → binary + hardened
+  systemd unit from a **template** → both **notify a handler** that restarts
+  only on change → started and enabled → `flush_handlers` → check it answers
+  on `127.0.0.1:9100`. Settings in `defaults/` (overridable), computed values
+  in `vars/`.
+- Run on vm1: first run `changed=7` (plus the handler), second run
+  **`changed=0`**: idempotent. node_exporter active, serving `node_load1`,
+  `node_memory_MemAvailable_bytes`, ...
+- Harmless warnings seen: a `CryptographyDeprecationWarning` printed by
+  ansible-core itself (DSA key support in a library it imports; not our code),
+  and "remote_tmp did not exist" (Ansible creating `/root/.ansible/tmp` on the
+  first `become` run; once).

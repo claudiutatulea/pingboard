@@ -1,0 +1,5 @@
+# Vars: computed values, not meant to be overridden.
+
+# Ansible's name for the CPU type -> the name in Prometheus' release files.
+node_exporter_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts['architecture']] }}"
+node_exporter_release: "node_exporter-{{ node_exporter_version }}.linux-{{ node_exporter_arch }}"

@@ -1,0 +1,14 @@
+# Baseline for every box: an up-to-date package list and the basic tools the
+# other roles rely on.
+
+- name: Install basic packages
+  ansible.builtin.apt:
+    name:
+      - ca-certificates # HTTPS downloads
+      - curl
+      - tar # unpacking release tarballs
+    state: present
+    update_cache: true
+    # Refresh the package list at most once an hour: re-runs stay fast and
+    # don't count as a change.
+    cache_valid_time: 3600

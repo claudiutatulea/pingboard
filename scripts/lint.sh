@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Lint everything: Python (ruff), Dockerfiles (hadolint), shell scripts (shellcheck),
-# workflows (actionlint), Terraform (fmt + validate), Helm chart (helm lint + kubeconform).
-# Needs: ruff (pip install -r requirements-dev.txt) and Docker.
+# workflows (actionlint), Terraform (fmt + validate), Helm chart (helm lint + kubeconform),
+# Ansible (ansible-lint).
+# Needs: ruff and ansible-lint (pip install -r requirements-dev.txt) and Docker.
 # Run locally or in CI:  bash scripts/lint.sh
 set -euo pipefail
 
@@ -111,5 +112,9 @@ for variant in kind eks defaults; do
       -strict -summary -kubernetes-version "$KUBERNETES_VERSION" \
       -schema-location default -schema-location "$CRD_SCHEMAS" -
 done
+
+echo "==> [lint] ansible-lint (Ansible roles and playbooks, profile: production)"
+# From ansible/: it reads ansible.cfg and .ansible-lint there.
+(cd ansible && ansible-lint)
 
 echo "==> [lint] Done."
