@@ -2,16 +2,17 @@
 
 [![CI](https://github.com/claudiutatulea/pingboard/actions/workflows/ci.yml/badge.svg)](https://github.com/claudiutatulea/pingboard/actions/workflows/ci.yml)
 
-**Status:** phases 1–4 complete: the app runs on kind locally and on EKS
+**Status:** phases 1–5 complete: the app runs on kind locally and on EKS
 (RDS, SQS, per-pod IAM roles), the public dashboard reaches it through
-CloudFront and an ALB, workers autoscale on queue depth, and the whole AWS
-environment goes up and down with one command each. Next: phase 5 (Lambda
-checkers in 3 regions). See [Progress](#progress).
+CloudFront and an ALB, workers autoscale on queue depth, the checks run every
+minute as Lambda functions in 3 AWS regions (Ireland, N. Virginia, Singapore),
+and the whole AWS environment goes up and down with one command each. Next:
+phase 6 (Ansible, Prometheus + Grafana). See [Progress](#progress).
 
 **Cost:** the AWS dev environment (EKS included) is created for a working
-session and destroyed afterwards: about $0.27/hour while up, ~15 minutes to
-build and ~8 to tear down, under $1/month when torn down, with a $25/month
-budget alarm.
+session and destroyed afterwards: about $0.27/hour while up (the Lambda
+checkers stay inside the free tier), ~20 minutes to build and ~7 to tear down,
+under $1/month when torn down, with a $25/month budget alarm.
 
 An uptime monitor: you register URLs, checkers ping them every minute, the
 results flow through a queue to workers that store them and raise an alert when
@@ -36,7 +37,7 @@ flowchart LR
         api[API<br/>FastAPI]
         worker[Workers<br/>autoscaled on queue depth]
     end
-    checker[Checkers<br/>Lambda, 3 regions] -->|monitor list| api
+    checker[Checkers<br/>Lambda, 3 regions] -->|monitor list<br/>public API| cf
     checker -->|results| sqs[[SQS]]
     sqs --> worker
     api --> rds[(RDS Postgres)]
@@ -55,7 +56,7 @@ kind cluster, with ElasticMQ standing in for SQS: only the endpoint URL changes.
 | 2 | GitHub Actions CI: lint, tests, image builds + scans, smoke test | ✅ Done |
 | 3 | Terraform on AWS: VPC, RDS, ECR, S3 + CloudFront, OIDC for CI | ✅ Done |
 | 4 | Kubernetes: kind locally, then EKS; Helm, autoscaling | ✅ Done |
-| 5 | Lambda checkers in 3 regions, results via SQS | Planned |
+| 5 | Lambda checkers in 3 regions, results via SQS | ✅ Done |
 | 6 | Ansible: Prometheus + Grafana monitoring server | Planned |
 | 7 | Continuous delivery: auto-deploy on merge, staging + prod | Planned |
 | 8 | Chaos testing: break it, watch the alerts | Planned |
@@ -138,10 +139,33 @@ environment is **destroyed after every session** and recreated from nothing.
   `dev-down.sh` (destroy, then verify nothing billable is left). Drilled
   twice: ~15 minutes up, ~7–9 down
 
-### Phases 5–8: planned
-Checkers as Lambda functions in 3 AWS regions; Ansible configuring a Prometheus
-and Grafana monitoring server; automatic deploys to staging and production
-on merge; and finally chaos testing to prove the alerting works.
+### Phase 5: Lambda checkers in 3 regions ✅
+Every minute, a Lambda function in **Ireland, N. Virginia and Singapore** checks
+every monitor and sends the results to the one SQS queue in Ireland; the
+workers on EKS store them and alert **per region**.
+- Results carry their region; up/down is judged per monitor **and region**, so
+  an outage seen from 3 regions gives 3 alerts (each names its region) and a
+  site down from one region only alerts there
+- One shared "check every monitor once" function: the checker container loops
+  over it (Compose, kind), the Lambda handler calls it once per invocation
+- Zip package built reproducibly (byte-identical for the same code, so
+  Terraform only redeploys real changes) and tested in AWS's own Lambda image
+  locally and in CI
+- A **Terraform module** per region (function, log group with retention,
+  EventBridge Scheduler schedule), called 3 times with **provider aliases**
+- **IAM**: the function may only send to the queue and write its own logs; the
+  scheduler may only invoke the 3 checker functions (with a confused-deputy
+  guard); both checked in the IAM policy simulator
+- A public test target behind CloudFront, since the Lambdas run outside the
+  cluster; `/status` and the dashboard show each monitor's result per region
+- Outage test on AWS: the target down → one ALERT from each of the 3 regions
+  within 44 seconds, then one RECOVERED each
+- `dev-up.sh` / `dev-down.sh` cover all 3 regions, including the leftover check
+
+### Phases 6–8: planned
+Ansible configuring a Prometheus and Grafana monitoring server; automatic
+deploys to staging and production on merge; and finally chaos testing to prove
+the alerting works.
 
 ## Principles
 - **Destroyable by design**: every environment comes up and goes down with one
@@ -160,11 +184,11 @@ on merge; and finally chaos testing to prove the alerting works.
 | Folder | What it holds |
 |---|---|
 | `api/` | FastAPI service: monitors CRUD, check history, `/status`, `/health` |
-| `jobs/` | One image, two commands: the **checker** (pings URLs) and the **worker** (saves results, alerts) |
+| `jobs/` | One image, two commands: the **checker** (pings URLs) and the **worker** (saves results, alerts); the checker also runs as a Lambda function |
 | `dashboard/` | Static HTML page, served by nginx locally and by S3 + CloudFront on AWS |
 | `target/` | Dummy site to monitor (stop it to simulate an outage) |
 | `queue/` | ElasticMQ config (local SQS stand-in) |
-| `infra/` | Terraform stacks: `bootstrap`, `shared`, `dev` |
+| `infra/` | Terraform stacks: `bootstrap`, `shared`, `dev`; `modules/checker-region` (one region's Lambda checker) |
 | `charts/pingboard/` | Helm chart, with `values-kind.yaml` and `values-eks.yaml` |
 | `k8s/` | kind cluster definition |
 | `scripts/` | Every CI and ops step as a script: lint, test, build, scan, publish, deploy, smoke tests, checks |
@@ -199,4 +223,5 @@ bash scripts/dev-down.sh                # destroy + leftover check
 bash scripts/lint.sh
 bash scripts/smoke-test.sh              # Compose, end to end
 bash scripts/kind-smoke-test.sh         # Kubernetes, end to end
+bash scripts/build-lambda.sh && bash scripts/lambda-local-test.sh   # the Lambda zip, in AWS's Lambda image (needs Compose up)
 ```
