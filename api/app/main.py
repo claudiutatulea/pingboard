@@ -3,9 +3,10 @@
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Query, status
+from fastapi import FastAPI, HTTPException, Query, Response, status
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
-from app import store
+from app import metrics, store
 from app.models import Check, Monitor, MonitorCreate, MonitorStatus
 
 
@@ -64,3 +65,9 @@ def list_checks(monitor_id: int, limit: int = Query(default=50, ge=1, le=500)) -
 def public_status() -> list[MonitorStatus]:
     """Public summary: every monitor with its latest result."""
     return store.status_summary()
+
+
+@app.get("/metrics", include_in_schema=False)
+def prometheus_metrics() -> Response:
+    """Prometheus scrape endpoint (text format), computed from the database."""
+    return Response(generate_latest(metrics.registry), media_type=CONTENT_TYPE_LATEST)
