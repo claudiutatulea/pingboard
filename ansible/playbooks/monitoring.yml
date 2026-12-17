@@ -1,0 +1,9 @@
+# The monitoring box: Prometheus, Grafana and the exporters.
+#   cd ansible && ansible-playbook playbooks/monitoring.yml -K
+# (-K asks for the sudo password; the EC2 box won't need it.)
+- name: Monitoring box
+  hosts: monitoring
+  become: true # everything here needs root: packages, users, systemd
+  roles:
+    - common
+    - node_exporter

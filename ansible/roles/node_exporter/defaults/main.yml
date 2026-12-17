@@ -1,0 +1,12 @@
+# Defaults: the role's settings, overridable from the inventory or playbook.
+
+# https://github.com/prometheus/node_exporter/releases
+node_exporter_version: "1.13.1"
+# SHA-256 of each release tarball, from the release's sha256sums.txt.
+# A tampered or truncated download fails instead of being installed.
+node_exporter_checksums:
+  amd64: "5c00c5234f1ee45900b25539a5a0ab82146a098c15c16a4ec3bc855b597a6477"
+  arm64: "96d82b3b261803f89815b325601cbbc58f49cd8265617bfde1527211934bdd48"
+
+# Only Prometheus on the same box reads it: listen on localhost only.
+node_exporter_listen_address: "127.0.0.1:9100"
