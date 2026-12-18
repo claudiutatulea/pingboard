@@ -1565,3 +1565,82 @@ Design rules / decisions:
   the browser showed vm1's Grafana. The role's own last check (Grafana tests
   its Prometheus data source) passed on the box. Seen properly in step 4,
   with the full stack. Fix for later: the AWS tunnel on its own local ports.
+
+### Step 4a — AWS metrics through YACE, written (2026-12-18; not applied yet)
+- Role `yace` (YACE 0.69.0, checksum per CPU type, system user, hardened
+  unit, `-labels-snake-case`, `-disable-account-alias-lookup`). Config from
+  a template, checked by `yace verify-config` before it's installed (a made-up
+  `AWS/Banana` is rejected: "Service is not in known list"). Restart on change:
+  YACE only holds a cache.
+  - Discovery jobs: find resources tagged `Project=pingboard` through the
+    Resource Groups Tagging API, then ask CloudWatch for their metrics.
+    SQS (queue + DLQ: waiting, age of the oldest, sent, deleted), Lambda in
+    3 regions (invocations, errors, throttles, duration), ALB (requests, 5xx
+    from the ALB and from the pods, response time), RDS (CPU, connections,
+    free memory, free storage). 1-minute data points, 5 minutes back
+    (CloudWatch publishes 1-3 minutes late), one metric per queue / function
+    / load balancer / database (`dimensionNameRequirements`).
+  - Every 2 minutes: ~25 metrics × 30/hour ≈ $0.01/hour of GetMetricData.
+    Prometheus scrapes YACE's cache every 60 s (no AWS requests).
+  - Metric names checked against YACE's naming code (e.g. `HTTPCode_ELB_5XX_Count`
+    → `aws_applicationelb_httpcode_elb_5_xx_count_sum`).
+- Off on vm1 (no AWS credentials): `yace_enabled: false` and
+  `prometheus_yace_targets: []` in the local inventory; the playbook runs the
+  role with `when: yace_enabled`, the Prometheus template adds the `yace` job
+  only if there are targets.
+- IAM: the box's role gets its first policy (inline,
+  `pingboard-dev-monitoring`): `tag:GetResources`, `cloudwatch:ListMetrics`,
+  `GetMetricData`, `GetMetricStatistics`. Read-only; these actions can't be
+  limited to resources (only `*`), so a condition limits them to our 3
+  regions (`aws:RequestedRegion`). Credentials reach YACE through the
+  metadata service (IMDSv2): no keys on the box.
+- Grafana: third dashboard **AWS services** (17 panels): queue, DLQ, Lambda
+  errors and 5xx at a glance; queue depth/age/in-out; Lambda invocations,
+  errors, duration per region; ALB requests, 5xx, response time; RDS.
+- The AWS tunnel moved to local ports 3001/9091 (the vm1 tunnel keeps
+  3000/9090).
+
+### Step 4b — The full stack with the monitoring box, on AWS (2026-12-18)
+- `dev-up.sh` (box included): apply 11m15s, deploy 2m14s, checks 3m46s
+  (passed), total 17m15s.
+- IAM policy simulator on `pingboard-dev-monitoring` (read-only): allowed
+  `GetMetricData` in eu-west-1 and ap-southeast-1, `tag:GetResources` in
+  us-east-1; implicitDeny for `ListMetrics` in eu-central-1, `PutMetricData`,
+  `sqs:ReceiveMessage`, `rds:DescribeDBInstances`, `iam:ListAccountAliases`.
+- Playbook with the dynamic inventory: first run `changed=47`, second
+  `changed=0`. Prometheus on the box: 7 targets UP (prometheus, node,
+  pingboard via the public URL, 3 blackbox probes of the site, yace).
+- YACE found every tagged resource: the 3 checker Lambdas (1 invocation/min
+  each, 0 errors; ~171 ms eu-west-1, ~303 ms us-east-1, ~863 ms
+  ap-southeast-1), the ALB, RDS (~5% CPU, 2 connections), both queues.
+  Metric and label names as the dashboard expects.
+- A puzzle: SQS "sent" was 0 although the Lambdas ran every minute. Asking
+  CloudWatch directly showed 1-2/min until check-dev deleted its test
+  monitor, then 0: with **no monitors** the checkers run but send nothing.
+  The dashboard was right.
+- Monitor URLs must be reachable from the Lambdas: `http://target:8080/` is
+  the Compose-internal name (doesn't resolve on AWS); the public one is
+  `https://pingboard.sodeep.link/target/`.
+- Outage (target scaled to 0 at 23:19:04 UTC, back to 1 at 23:24:58):
+  3 ALERTs (eu-west-1 +20 s, ap-southeast-1 +27 s, us-east-1 +33 s), all
+  `status=503` (ALB with no pod behind `/target/`); a few minutes later YACE
+  showed the ALB's own 5xx: 7 of 15 requests in a minute (0 before; every
+  request to `/target/` counts, not only the checkers'). 3 RECOVERED within
+  39 s of the scale-up.
+- Two dashboard bugs, found by looking at the outage:
+  - The "Load balancer 5xx" tile showed 0. It added ALB 5xx + pod 5xx, and
+    the pod series **doesn't exist**: CloudWatch creates a 5xx metric only
+    after the first 5xx. In PromQL `A + <nothing>` is nothing, so the query
+    fell through to `or vector(0)`.
+  - Fixed with `or` per side, the 15-minute sum said 72: `sum_over_time`
+    adds every Prometheus sample, and YACE's values repeat (scraped every
+    60 s, refreshed every 120 s). Both tiles now show the **worst minute**
+    (`max_over_time`): 8.
+  - The tail: the ALB 5xx series went 0 → 8 three minutes after the outage
+    began, and stayed at 7 for ~5 minutes after recovery. The ALB publishes
+    5xx only when there are any; YACE exports the newest point of its
+    5-minute window, so after recovery that's still the old 7 until it ages
+    out (then `nilToZero` → 0). The AWS dashboard is for trends; outages in
+    real time are the app's own dashboard.
+- `dev-down.sh`: 99 destroyed in 7m13s (91 before Phase 6 + the box and
+  its pieces), every count 0, EC2 instances included.

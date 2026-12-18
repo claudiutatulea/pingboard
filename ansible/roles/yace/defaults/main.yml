@@ -1,0 +1,29 @@
+# Off where the box has no AWS credentials (the local test VM: see
+# inventory/local.yml). On EC2 the credentials come from the instance's role.
+yace_enabled: true
+
+# https://github.com/prometheus-community/yet-another-cloudwatch-exporter/releases
+yace_version: "0.69.0"
+yace_checksums:
+  amd64: "2b9f266649171e00dcee0b4b6c80810782a7cd899e3ec63e7ad39ea0de1f24aa"
+  arm64: "99c67d193610a12358575de99970d9ad8abf0eea8150b55e217dac8f53d5fae4"
+
+yace_listen_address: "127.0.0.1:5000"
+
+# How often YACE asks CloudWatch (seconds). Every request costs: GetMetricData
+# is $0.01 per 1,000 metrics, and ~25 metrics every 2 minutes ≈ $0.01/hour.
+yace_scraping_interval: 120
+
+# Where our resources live. The queue, ALB and database are in the main
+# region; the checker Lambdas in all three (Phase 5).
+yace_main_region: eu-west-1
+yace_lambda_regions:
+  - eu-west-1
+  - us-east-1
+  - ap-southeast-1
+
+# Only resources carrying this tag are discovered (every Pingboard resource
+# has it, from Terraform's default_tags).
+yace_search_tags:
+  - key: Project
+    value: "^pingboard$"

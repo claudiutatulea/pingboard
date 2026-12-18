@@ -1,0 +1,7 @@
+# YACE keeps nothing but a cache of the last CloudWatch answers: a restart is
+# the simplest way to apply a new config (it has a POST /reload too).
+- name: Restart yace
+  ansible.builtin.systemd_service:
+    name: yace
+    state: restarted
+    daemon_reload: true

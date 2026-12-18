@@ -9,5 +9,7 @@
     - common
     - node_exporter
     - blackbox_exporter
+    - role: yace
+      when: yace_enabled # off on the local VM (no AWS credentials there)
     - prometheus
     - grafana

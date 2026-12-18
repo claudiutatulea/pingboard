@@ -1,0 +1,2 @@
+yace_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts['architecture']] }}"
+yace_release: "yet-another-cloudwatch-exporter-{{ yace_version }}.linux-{{ yace_arch }}"

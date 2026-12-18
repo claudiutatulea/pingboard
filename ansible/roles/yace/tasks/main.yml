@@ -1,0 +1,80 @@
+# YACE (Yet Another CloudWatch Exporter): turns CloudWatch metrics of AWS
+# services (SQS, Lambda, ALB, RDS) into Prometheus metrics. It asks CloudWatch
+# every yace_scraping_interval seconds and serves the latest answers on
+# /metrics, so Prometheus scraping it doesn't cost an AWS request each time.
+
+- name: Create the yace system user
+  ansible.builtin.user:
+    name: yace
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+
+- name: Create the config directory
+  ansible.builtin.file:
+    path: /etc/yace
+    state: directory
+    owner: root
+    group: yace
+    mode: "0750"
+
+- name: Download YACE {{ yace_version }}
+  ansible.builtin.get_url:
+    url: "https://github.com/prometheus-community/yet-another-cloudwatch-exporter/releases/download/v{{ yace_version }}/{{ yace_release }}.tar.gz"
+    dest: "/opt/{{ yace_release }}.tar.gz"
+    checksum: "sha256:{{ yace_checksums[yace_arch] }}"
+    mode: "0644"
+
+- name: Unpack YACE
+  ansible.builtin.unarchive:
+    src: "/opt/{{ yace_release }}.tar.gz"
+    dest: /opt
+    remote_src: true
+    creates: "/opt/{{ yace_release }}/yace"
+
+- name: Install the yace binary
+  ansible.builtin.copy:
+    src: "/opt/{{ yace_release }}/yace"
+    dest: /usr/local/bin/yace
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart yace
+
+- name: Install the config (checked by yace verify-config first)
+  ansible.builtin.template:
+    src: config.yml.j2
+    dest: /etc/yace/config.yml
+    owner: root
+    group: yace
+    mode: "0640"
+    validate: /usr/local/bin/yace verify-config -config.file=%s
+  notify: Restart yace
+
+- name: Install the systemd unit
+  ansible.builtin.template:
+    src: yace.service.j2
+    dest: /etc/systemd/system/yace.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart yace
+
+- name: Start yace now and at boot
+  ansible.builtin.systemd_service:
+    name: yace
+    state: started
+    enabled: true
+    daemon_reload: true
+
+- name: Apply pending restarts
+  ansible.builtin.meta: flush_handlers
+
+- name: Check yace answers
+  ansible.builtin.uri:
+    url: "http://{{ yace_listen_address }}/healthz"
+  register: yace_check
+  until: yace_check.status == 200
+  retries: 10
+  delay: 1
