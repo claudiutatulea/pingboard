@@ -1,0 +1,7 @@
+# https://github.com/prometheus/blackbox_exporter/releases
+blackbox_exporter_version: "0.30.0"
+blackbox_exporter_checksums:
+  amd64: "91a606bba48670aa51ec451180758c9ceaf64beacfc4fc7b717b74a25338845c"
+  arm64: "ce1ded666c258996aa6370aa30425206d1bac49ee8da9d3b93f80f21a60b2311"
+
+blackbox_exporter_listen_address: "127.0.0.1:9115"

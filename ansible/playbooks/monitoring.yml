@@ -1,5 +1,6 @@
 # The monitoring box: Prometheus, Grafana and the exporters.
 #   cd ansible && ansible-playbook playbooks/monitoring.yml -K
+# Needs GRAFANA_ADMIN_PASSWORD in the environment (role grafana).
 # (-K asks for the sudo password; the EC2 box won't need it.)
 - name: Monitoring box
   hosts: monitoring
@@ -7,4 +8,6 @@
   roles:
     - common
     - node_exporter
+    - blackbox_exporter
     - prometheus
+    - grafana

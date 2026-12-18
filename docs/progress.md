@@ -1474,3 +1474,38 @@ Design rules / decisions:
 - Through an SSH tunnel (`ssh -N -L 9090:127.0.0.1:9090 vm1`): all 3 targets
   UP; `pingboard_monitor_up` has 9 series (one per monitor, region `local`).
 - Reminder: activate the venv first, or `ansible-playbook` is apt's 2.20.
+
+### Step 2c — Roles `blackbox_exporter` + `grafana` on vm1 (2026-12-18)
+- **blackbox_exporter** 0.30.0: probes URLs from the outside (HTTP status,
+  duration, TLS certificate expiry), the same way a visitor would. Its config
+  (module `http_2xx`) is checked with `blackbox_exporter --config.check`
+  before it's installed.
+- Prometheus job `blackbox` uses **relabeling**: the URLs are listed as
+  targets, and the relabel rules turn each one into a request to
+  `127.0.0.1:9115/probe?module=http_2xx&target=<url>`, keeping the URL as the
+  `instance` label. Locally: the Compose dashboard, `/api/health` and
+  github.com (for TLS metrics); on AWS, the public site (role defaults).
+- **Grafana** 13.4.0:
+  - from Grafana's **signed apt repository** (`deb822_repository` with
+    `signed_by`), version pinned and put on **hold** so `apt upgrade` can't
+    move it
+  - settings as `GF_*` variables in `/etc/grafana/pingboard.env` (root:grafana
+    0640), loaded by a **systemd drop-in**: extends the package's unit without
+    editing it, so upgrades don't overwrite it; listens on localhost only
+  - **provisioned** from files: the Prometheus data source and two dashboards
+    (folder "Pingboard": *Pingboard* and *Monitoring box*), read-only in the
+    UI; changes go through the JSON in the repo
+  - the admin password comes from `GRAFANA_ADMIN_PASSWORD` (never in the
+    repo; tasks that touch it are `no_log`); Grafana only applies it at its
+    first start
+  - the role ends by asking Grafana to test its data source: proves the whole
+    chain Grafana → Prometheus works
+- On vm1: first run `changed=23`, second `changed=0`. Prometheus: 6 targets
+  UP in 4 jobs, the 3 probes `probe_success = 1`. Through the tunnel
+  (`-L 3000:... -L 9090:...`): both dashboards show data; `docker compose stop
+  target` turned the target red in the state timeline and "Down right now"
+  went up by 1 (3 other monitors were down on purpose), then green again.
+- Seen by accident: the laptop froze, VirtualBox stopped both VMs, and Grafana
+  shows a **gap**, not red: no scrape, no data. "No data" isn't "down", so
+  alerting on silence (`absent()`, age of the latest result) stays on the
+  Phase 8 list.

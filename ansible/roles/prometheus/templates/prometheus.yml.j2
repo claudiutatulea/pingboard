@@ -25,3 +25,23 @@ scrape_configs:
     metrics_path: {{ prometheus_pingboard_api.metrics_path }}
     static_configs:
       - targets: ["{{ prometheus_pingboard_api.target }}"]
+
+  # Probes through the blackbox_exporter. The targets below are the URLs to
+  # probe, not the exporter's address: relabeling rewrites each scrape into
+  # http://<exporter>/probe?module=http_2xx&target=<url>.
+  - job_name: blackbox
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets: {{ prometheus_blackbox_targets | to_json }}
+    relabel_configs:
+      # The URL becomes the ?target= parameter...
+      - source_labels: [__address__]
+        target_label: __param_target
+      # ...and the "instance" label, so graphs show the URL...
+      - source_labels: [__param_target]
+        target_label: instance
+      # ...while the scrape itself goes to the exporter.
+      - target_label: __address__
+        replacement: "{{ prometheus_blackbox_address }}"

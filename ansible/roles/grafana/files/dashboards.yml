@@ -1,0 +1,12 @@
+# Load every dashboard JSON in /etc/grafana/dashboards into the "Pingboard"
+# folder. Dashboards as code: edits in the UI can't be saved; change the JSON
+# in the repo (ansible/roles/grafana/files/dashboards/) and re-run Ansible.
+apiVersion: 1
+providers:
+  - name: pingboard
+    folder: Pingboard
+    type: file
+    allowUiUpdates: false
+    updateIntervalSeconds: 30 # how often Grafana looks for changed files
+    options:
+      path: /etc/grafana/dashboards

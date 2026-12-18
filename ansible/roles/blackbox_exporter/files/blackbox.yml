@@ -1,0 +1,9 @@
+# Probe "modules": how to probe. Prometheus picks one per scrape (?module=).
+modules:
+  # GET the URL; success = a 2xx answer (after following redirects).
+  http_2xx:
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4 # the box has IPv4 only
+      follow_redirects: true
