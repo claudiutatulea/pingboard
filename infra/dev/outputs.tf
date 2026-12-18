@@ -112,7 +112,9 @@ output "monitoring_public_ip" {
   value       = aws_instance.monitoring.public_ip
 }
 
+# Local ports 3001/9091 (not 3000/9090): a tunnel to the local test VM can run
+# at the same time without a clash, and the URL tells which box you're on.
 output "monitoring_tunnel" {
-  description = "SSH tunnel to Grafana (localhost:3000) and Prometheus (localhost:9090) on the monitoring box."
-  value       = "ssh -N -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 ubuntu@${aws_instance.monitoring.public_ip}"
+  description = "SSH tunnel to Grafana (localhost:3001) and Prometheus (localhost:9091) on the monitoring box."
+  value       = "ssh -N -L 3001:127.0.0.1:3000 -L 9091:127.0.0.1:9090 ubuntu@${aws_instance.monitoring.public_ip}"
 }

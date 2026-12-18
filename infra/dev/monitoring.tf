@@ -5,7 +5,7 @@
 #
 # Nothing on it is reachable from the internet except SSH, and SSH only from
 # the IP that ran `terraform plan`. Grafana (3000) and Prometheus (9090)
-# listen on localhost: reach them through an SSH tunnel.
+# listen on localhost: reach them through an SSH tunnel (output monitoring_tunnel).
 #
 # Cost while it exists (eu-west-1): t4g.small ~$0.017/hour + public IPv4
 # $0.005/hour + 10 GB gp3 ~$0.001/hour ≈ $0.023/hour.
@@ -76,7 +76,8 @@ resource "aws_key_pair" "monitoring" {
 # ---------------------------------------------------------------------------
 # IAM: the role the box runs as. An EC2 instance gets a role through an
 # "instance profile" (a wrapper; Lambda and EKS take a role directly).
-# No permissions yet: step 4 adds CloudWatch reads for the exporter.
+# Programs on the box (YACE) get its temporary credentials from the metadata
+# service: no keys on disk.
 # ---------------------------------------------------------------------------
 data "aws_iam_policy_document" "monitoring_trust" {
   statement {
@@ -92,6 +93,41 @@ resource "aws_iam_role" "monitoring" {
   name                 = "${local.name}-monitoring"
   assume_role_policy   = data.aws_iam_policy_document.monitoring_trust.json
   permissions_boundary = local.permissions_boundary
+}
+
+# What YACE needs to turn CloudWatch metrics into Prometheus metrics, and
+# nothing else: read-only, and only in the regions we use.
+#   tag:GetResources         find our resources by tag (Project=pingboard)
+#   cloudwatch:ListMetrics   which metrics exist for them
+#   cloudwatch:GetMetricData fetch the values (+ GetMetricStatistics, the older
+#                            API YACE falls back to for some services)
+# These actions have no resource-level permissions (AWS's Service
+# Authorization Reference lists only "*" for them), so "*" is the narrowest
+# resource there is; the region condition narrows it instead.
+# Not granted: iam:ListAccountAliases (YACE runs with
+# -disable-account-alias-lookup) and anything that writes.
+data "aws_iam_policy_document" "monitoring" {
+  statement {
+    sid = "ReadCloudWatchMetricsOfTaggedResources"
+    actions = [
+      "tag:GetResources",
+      "cloudwatch:ListMetrics",
+      "cloudwatch:GetMetricData",
+      "cloudwatch:GetMetricStatistics",
+    ]
+    resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = local.checker_regions
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "monitoring" {
+  name   = "${local.name}-monitoring"
+  role   = aws_iam_role.monitoring.id
+  policy = data.aws_iam_policy_document.monitoring.json
 }
 
 resource "aws_iam_instance_profile" "monitoring" {

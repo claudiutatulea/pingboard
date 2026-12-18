@@ -22,3 +22,6 @@ all:
           - http://192.168.56.9:8081/
           - http://192.168.56.9:8081/api/health
           - https://github.com/
+        # No AWS credentials here: no YACE, no yace scrape job.
+        yace_enabled: false
+        prometheus_yace_targets: []

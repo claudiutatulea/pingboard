@@ -1,0 +1,93 @@
+# {{ ansible_managed }}
+# YACE: which CloudWatch metrics to fetch. Each "discovery" job finds our
+# resources of one type through the Resource Groups Tagging API (by tag), then
+# asks CloudWatch for the listed metrics of each one.
+#   period: the size of one CloudWatch data point (60 s: the finest the free
+#           basic metrics have)
+#   length: how far back to ask; YACE exports the newest point in it. 5 min,
+#           because CloudWatch publishes a minute's numbers 1-3 min late.
+#   dimensionNameRequirements: only the metric per queue / function / load
+#           balancer / database, not the many other breakdowns CloudWatch keeps
+#           (per AZ, per target group, per Lambda version).
+#   nilToZero: "no data" → 0, for counters (no messages sent = 0, not a gap).
+apiVersion: v1alpha1
+sts-region: {{ yace_main_region }}
+discovery:
+  jobs:
+    # The results queue and its dead-letter queue.
+    - type: AWS/SQS
+      regions: [{{ yace_main_region }}]
+      searchTags: {{ yace_search_tags | to_json }}
+      dimensionNameRequirements: [QueueName]
+      period: 60
+      length: 300
+      metrics:
+        - name: ApproximateNumberOfMessagesVisible
+          statistics: [Maximum]
+          nilToZero: true
+        - name: ApproximateAgeOfOldestMessage
+          statistics: [Maximum]
+          nilToZero: true
+        - name: NumberOfMessagesSent
+          statistics: [Sum]
+          nilToZero: true
+        - name: NumberOfMessagesDeleted
+          statistics: [Sum]
+          nilToZero: true
+
+    # The checker functions, one per region.
+    - type: AWS/Lambda
+      regions: {{ yace_lambda_regions | to_json }}
+      searchTags: {{ yace_search_tags | to_json }}
+      dimensionNameRequirements: [FunctionName]
+      period: 60
+      length: 300
+      metrics:
+        - name: Invocations
+          statistics: [Sum]
+          nilToZero: true
+        - name: Errors
+          statistics: [Sum]
+          nilToZero: true
+        - name: Throttles
+          statistics: [Sum]
+          nilToZero: true
+        - name: Duration
+          statistics: [Average, Maximum]
+
+    # The API's load balancer (CloudFront → ALB → api pods).
+    - type: AWS/ApplicationELB
+      regions: [{{ yace_main_region }}]
+      searchTags: {{ yace_search_tags | to_json }}
+      dimensionNameRequirements: [LoadBalancer]
+      period: 60
+      length: 300
+      metrics:
+        - name: RequestCount
+          statistics: [Sum]
+          nilToZero: true
+        - name: HTTPCode_ELB_5XX_Count
+          statistics: [Sum]
+          nilToZero: true
+        - name: HTTPCode_Target_5XX_Count
+          statistics: [Sum]
+          nilToZero: true
+        - name: TargetResponseTime
+          statistics: [Average]
+
+    # The database.
+    - type: AWS/RDS
+      regions: [{{ yace_main_region }}]
+      searchTags: {{ yace_search_tags | to_json }}
+      dimensionNameRequirements: [DBInstanceIdentifier]
+      period: 60
+      length: 300
+      metrics:
+        - name: CPUUtilization
+          statistics: [Average]
+        - name: DatabaseConnections
+          statistics: [Average]
+        - name: FreeStorageSpace
+          statistics: [Minimum]
+        - name: FreeableMemory
+          statistics: [Minimum]

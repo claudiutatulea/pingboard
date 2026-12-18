@@ -1,0 +1,27 @@
+# {{ ansible_managed }}
+[Unit]
+Description=YACE: CloudWatch metrics for Prometheus
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=yace
+Group=yace
+# AWS credentials: none here. The AWS SDK finds the instance's role through
+# the metadata service (IMDSv2) on its own.
+ExecStart=/usr/local/bin/yace \
+  -config.file=/etc/yace/config.yml \
+  -listen-address={{ yace_listen_address }} \
+  -scraping-interval={{ yace_scraping_interval }} \
+  -labels-snake-case \
+  -disable-account-alias-lookup \
+  -log.format=logfmt
+Restart=on-failure
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

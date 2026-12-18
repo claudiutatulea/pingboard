@@ -45,3 +45,14 @@ scrape_configs:
       # ...while the scrape itself goes to the exporter.
       - target_label: __address__
         replacement: "{{ prometheus_blackbox_address }}"
+{% if prometheus_yace_targets %}
+
+  # AWS services through YACE (CloudWatch: SQS, Lambda in 3 regions, ALB,
+  # RDS). YACE refreshes from CloudWatch every 2 minutes and serves its cache:
+  # scraping it every minute costs no AWS requests.
+  - job_name: yace
+    scrape_interval: 60s
+    scrape_timeout: 30s
+    static_configs:
+      - targets: {{ prometheus_yace_targets | to_json }}
+{% endif %}
