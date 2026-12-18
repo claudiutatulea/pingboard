@@ -99,3 +99,23 @@ variable "eks_public_access_cidrs" {
   type        = list(string)
   default     = ["0.0.0.0/0"]
 }
+
+# --- Monitoring box (monitoring.tf) ---
+
+variable "monitoring_instance_type" {
+  description = "Monitoring box size. t4g.small: 2 vCPU (burstable, ARM), 2 GB RAM, ~$0.017/hour."
+  type        = string
+  default     = "t4g.small"
+}
+
+variable "monitoring_ubuntu_version" {
+  description = "Ubuntu LTS release of the monitoring box (the image comes from Canonical's SSM parameter)."
+  type        = string
+  default     = "26.04"
+}
+
+variable "monitoring_ssh_public_key" {
+  description = "Path to the SSH public key allowed to log in to the monitoring box (as user ubuntu)."
+  type        = string
+  default     = "~/.ssh/id_ed25519.pub"
+}
