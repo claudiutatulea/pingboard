@@ -62,6 +62,19 @@
       "Resource": "arn:aws:iam::${ACCOUNT_ID}:oidc-provider/token.actions.githubusercontent.com"
     },
     {
+      "Sid": "ManagePingboardInstanceProfiles",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateInstanceProfile",
+        "iam:DeleteInstanceProfile",
+        "iam:AddRoleToInstanceProfile",
+        "iam:RemoveRoleFromInstanceProfile",
+        "iam:TagInstanceProfile",
+        "iam:UntagInstanceProfile"
+      ],
+      "Resource": "arn:aws:iam::${ACCOUNT_ID}:instance-profile/pingboard-*"
+    },
+    {
       "Sid": "NeverEditThisPolicy",
       "Effect": "Deny",
       "Action": [

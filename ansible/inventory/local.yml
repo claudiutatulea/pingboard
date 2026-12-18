@@ -1,6 +1,6 @@
 # Local test inventory: vm1 from the Ansible lab, on the same VirtualBox
 # host-only network as this VM. Free to break and re-run.
-# (On AWS, a dynamic inventory finds the EC2 box by its tags: Phase 6 step 3.)
+# (On AWS: inventory/aws_ec2.yml finds the EC2 box by its tags.)
 all:
   children:
     monitoring:

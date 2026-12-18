@@ -1,0 +1,34 @@
+---
+# Dynamic inventory: no host list. At run time the amazon.aws.aws_ec2 plugin
+# asks EC2 (with your AWS credentials) for the running instances that match
+# the filters, and builds the inventory from their attributes.
+# (The file name must end in aws_ec2.yml for the plugin to accept it.)
+#
+#   ansible-inventory -i inventory/aws_ec2.yml --graph     # what it finds
+#   ansible-playbook -i inventory/aws_ec2.yml playbooks/monitoring.yml
+#
+# The box is created by Terraform (infra/dev/monitoring.tf) with these tags.
+# Group vars: none needed, the role defaults are the AWS values (public URL).
+plugin: amazon.aws.aws_ec2
+regions:
+  - eu-west-1
+filters:
+  instance-state-name: running
+  tag:Project: pingboard
+  tag:Role: monitoring
+# Inventory name of each host: its Name tag (pingboard-dev-monitoring).
+hostnames:
+  - tag:Name
+# Host variables computed from the instance's attributes (Jinja expressions;
+# a literal string needs inner quotes).
+compose:
+  ansible_host: public_ip_address
+  ansible_user: "'ubuntu'"
+# Group membership from a condition: tagged Role=monitoring → group monitoring,
+# the group the playbook targets.
+groups:
+  monitoring: ec2_tags.Role == 'monitoring'
+# The instance's tags as host variable ec2_tags only (the old `tags` variable
+# clashes with Ansible's reserved name `tags` and is being removed).
+use_deprecated_tags: false
+strict: true

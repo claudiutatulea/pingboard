@@ -106,3 +106,13 @@ output "checker_functions" {
     "ap-southeast-1" = module.checker_ap_southeast_1.function_name
   }
 }
+
+output "monitoring_public_ip" {
+  description = "Public IP of the monitoring box (SSH only, from the admin IP). Ansible finds it by tag instead."
+  value       = aws_instance.monitoring.public_ip
+}
+
+output "monitoring_tunnel" {
+  description = "SSH tunnel to Grafana (localhost:3000) and Prometheus (localhost:9090) on the monitoring box."
+  value       = "ssh -N -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 ubuntu@${aws_instance.monitoring.public_ip}"
+}

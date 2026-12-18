@@ -57,9 +57,13 @@ the user has, not just what you add, and test the result instead of reading it.
   (hand a role to a service, e.g. "this Lambda runs as `pingboard-checker`").
 - **ManagePingboardPolicies**: our own policies, named `pingboard-*`.
 - **ManageGitHubOidcProvider**: the trust link between GitHub Actions and AWS.
+- **ManagePingboardInstanceProfiles**: instance profiles named `pingboard-*`
+  (the wrapper that hands a role to an EC2 instance: the monitoring box,
+  Phase 6). Putting a role into a profile also needs `iam:PassRole` on that
+  role, so only `pingboard-*` roles (capped by the boundary) can go in.
 - **NeverEditThisPolicy**: an explicit Deny (always beats Allow): this user can't
   rewrite its own permissions. The policy name deliberately does **not** start
   with `pingboard-`, so the statement above doesn't cover it either.
 
-Grows by phase (e.g. instance profiles for the EC2 box in Phase 6). Each change:
+Grows by phase (Phase 6 added instance profiles for the monitoring box). Each change:
 edit this JSON in a PR, then paste it as a new policy version as root.

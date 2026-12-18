@@ -53,6 +53,12 @@ out=$(aws eks list-clusters --query 'length(clusters)' --output text)
 count "EKS clusters" "$out"
 out=$(aws elbv2 describe-load-balancers --query 'length(LoadBalancers)' --output text)
 count "load balancers" "$out"
+# Instances tagged Project=pingboard: the monitoring box (terminated ones stay
+# listed for ~1 hour; not counted).
+out=$(aws ec2 describe-instances --filters Name=tag:Project,Values=pingboard \
+  Name=instance-state-name,Values=pending,running,stopping,stopped \
+  --query 'length(Reservations[].Instances[])' --output text)
+count "EC2 instances" "$out"
 out=$(aws ec2 describe-volumes --query 'length(Volumes)' --output text)
 count "EBS volumes" "$out"
 out=$(aws ec2 describe-vpcs --filters Name=tag:Project,Values=pingboard --query 'length(Vpcs)' --output text)

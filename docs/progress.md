@@ -1341,7 +1341,7 @@ Plan:
        per region, the age of each region's latest result), so any API pod
        gives the same answer and Prometheus can scrape it through the public
        URL. Tests.
-- [ ] 2. Ansible basics, locally (€0): `ansible/` in this repo (same layout as
+- [x] 2. Ansible basics, locally (€0): `ansible/` in this repo (same layout as
        the existing lab project: ansible.cfg, inventory, roles, playbooks,
        requirements.yml with pinned collections), ansible-lint in lint.sh/CI.
        Roles: `common` (baseline), `node_exporter`, `prometheus`,
@@ -1509,3 +1509,59 @@ Design rules / decisions:
   shows a **gap**, not red: no scrape, no data. "No data" isn't "down", so
   alerting on silence (`absent()`, age of the latest result) stays on the
   Phase 8 list.
+
+### Step 3a — The box in Terraform, the dynamic inventory (2026-12-18; not applied yet)
+- `infra/dev/monitoring.tf`: a `t4g.small` (ARM, 2 GB) with Ubuntu 26.04 LTS
+  (image ID from Canonical's public SSM parameter; `ignore_changes = [ami]`
+  so a new image mid-session doesn't replace the box), in public subnet 0,
+  IMDSv2 required, encrypted 10 GB gp3, tags `Name` + `Role=monitoring`.
+  - Security group: inbound **only 22 from your IP /32**, looked up at plan
+    time by the `http` data source (new provider `hashicorp/http`:
+    `https://checkip.amazonaws.com`, with a postcondition that it's an IPv4
+    address). The IP lives only in the state, not in the repo.
+  - Key pair from `~/.ssh/id_ed25519.pub`; Ansible logs in as `ubuntu`.
+  - IAM: role `pingboard-dev-monitoring` (trust: ec2.amazonaws.com, PowerUser
+    boundary, **no permissions yet**: step 4 adds CloudWatch reads) inside an
+    **instance profile** (the wrapper EC2 needs to take a role).
+  - Outputs: the public IP and the ready-made tunnel command.
+- `TerraformCaller-Pingboard`: new statement
+  `ManagePingboardInstanceProfiles` (create/delete/tag instance profiles,
+  add/remove their role, only `instance-profile/pingboard-*`). Putting a role
+  into a profile also needs `iam:PassRole` on it, already limited to
+  `pingboard-*`. `check-permissions.sh`: 2 new allowed, 2 new denied checks.
+- `ansible/inventory/aws_ec2.yml`: **dynamic inventory** (plugin
+  `amazon.aws.aws_ec2`): asks EC2 at run time for running instances tagged
+  `Project=pingboard`, `Role=monitoring`; names them by their `Name` tag,
+  `ansible_host` = public IP, group `monitoring` from the tag. Collection
+  pinned in `ansible/requirements.yml` (`amazon.aws` 12.2.0,
+  `ansible-galaxy collection install -r requirements.yml`).
+  `use_deprecated_tags: false` (the host variable is `ec2_tags`).
+- `dev-down.sh` also counts EC2 instances tagged `Project=pingboard`.
+- `-target` lesson, from a read-only plan: `-target=aws_instance.monitoring`
+  alone gave 8 resources, without the SSH rule, the internet gateway and the
+  route table (they point **to** the instance's security group/VPC, not the
+  other way round, and `-target` only follows references outward). A box with
+  no SSH and no way out. With those targeted too: 14 resources.
+- Snap terraform, like snap aws: output redirected to a file can come out
+  empty; `out=$(terraform ...)` works.
+
+### Step 3b — Instance profiles for TerraformCaller (2026-12-18)
+- New policy version pasted as root; proven by the apply in 3c (creating
+  `pingboard-dev-monitoring`'s instance profile needs it).
+
+### Step 3c — The box alone on AWS (2026-12-18)
+- `terraform apply` with 4 `-target`s: 14 resources (VPC, subnets, internet
+  gateway, routes, security group + 2 rules, key pair, role, instance
+  profile, instance). Nothing else of the dev stack.
+- `ansible-inventory -i inventory/aws_ec2.yml --graph` found
+  `pingboard-dev-monitoring` in `@monitoring`; the same playbook as on vm1,
+  now on Ubuntu 26.04 ARM, as `ubuntu` (passwordless sudo, no `-K`). Second
+  run: `ok=37 changed=0`.
+- `dev-down.sh`: 14 destroyed in 0m35s, every count 0 (EC2 instances
+  included).
+- Not seen by eye: the box's Grafana. The vm1 tunnel from step 2c was still
+  running in another terminal and held local ports 3000/9090, so the AWS
+  tunnel failed ("bind: Address already in use", but ssh stays connected) and
+  the browser showed vm1's Grafana. The role's own last check (Grafana tests
+  its Prometheus data source) passed on the box. Seen properly in step 4,
+  with the full stack. Fix for later: the AWS tunnel on its own local ports.
