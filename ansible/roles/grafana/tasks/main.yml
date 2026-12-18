@@ -1,0 +1,126 @@
+# Grafana: dashboards on top of Prometheus. Unlike the exporters, installed
+# from its vendor's signed apt repository. The data source and the dashboards
+# are provisioned from files: nothing is set up by clicking, and a rebuilt box
+# looks the same.
+
+- name: Check the admin password was provided
+  ansible.builtin.assert:
+    that: grafana_admin_password | length >= 12
+    fail_msg: "Set GRAFANA_ADMIN_PASSWORD (12+ characters) before running, e.g. export GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 16)"
+    quiet: true
+
+# deb822: the modern apt source format (/etc/apt/sources.list.d/grafana.sources).
+# signed_by: apt accepts packages from this repository only if they're signed
+# with Grafana's key (downloaded here, stored next to the source).
+- name: Add Grafana's apt repository
+  ansible.builtin.deb822_repository:
+    name: grafana
+    types: deb
+    uris: https://apt.grafana.com
+    suites: stable
+    components: main
+    signed_by: https://apt.grafana.com/gpg.key
+
+- name: Install Grafana {{ grafana_version }}
+  ansible.builtin.apt:
+    name: "grafana={{ grafana_version }}"
+    update_cache: true
+    allow_change_held_packages: true # it's held (below); this task may still move it
+    allow_downgrade: true
+  notify: Restart grafana
+
+# "Hold": routine `apt upgrade`s (or unattended upgrades) leave it alone; the
+# version changes only when grafana_version does.
+- name: Hold the Grafana package at this version
+  ansible.builtin.dpkg_selections:
+    name: grafana
+    selection: hold
+
+# Settings as GF_<SECTION>_<KEY> environment variables, read by Grafana at
+# start. In their own file (root and grafana only), because of the password.
+- name: Write Grafana's settings
+  ansible.builtin.template:
+    src: grafana.env.j2
+    dest: /etc/grafana/pingboard.env
+    owner: root
+    group: grafana
+    mode: "0640"
+  no_log: true # the file contains the password: keep it out of Ansible's output
+  notify: Restart grafana
+
+# A systemd "drop-in": extends the package's unit without editing it (a
+# package upgrade would overwrite an edited unit).
+- name: Create the drop-in directory for Grafana's systemd unit
+  ansible.builtin.file:
+    path: /etc/systemd/system/grafana-server.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Make Grafana's unit read the settings file
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/grafana-server.service.d/pingboard.conf
+    content: |
+      # Managed by Ansible (role grafana)
+      [Service]
+      EnvironmentFile=/etc/grafana/pingboard.env
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart grafana
+
+- name: Provision the Prometheus data source
+  ansible.builtin.template:
+    src: datasource.yml.j2
+    dest: /etc/grafana/provisioning/datasources/pingboard.yml
+    owner: root
+    group: grafana
+    mode: "0640"
+  notify: Restart grafana
+
+- name: Provision the dashboards folder
+  ansible.builtin.copy:
+    src: dashboards.yml
+    dest: /etc/grafana/provisioning/dashboards/pingboard.yml
+    owner: root
+    group: grafana
+    mode: "0640"
+  notify: Restart grafana
+
+# Grafana re-reads this folder on its own (no restart needed).
+- name: Install the dashboards
+  ansible.builtin.copy:
+    src: dashboards/
+    dest: /etc/grafana/dashboards/
+    owner: root
+    group: grafana
+    mode: "0640"
+    directory_mode: "0750"
+
+- name: Start Grafana now and at boot
+  ansible.builtin.systemd_service:
+    name: grafana-server
+    state: started
+    enabled: true
+    daemon_reload: true
+
+- name: Apply pending restarts
+  ansible.builtin.meta: flush_handlers
+
+- name: Check Grafana answers
+  ansible.builtin.uri:
+    url: "http://{{ grafana_http_addr }}:{{ grafana_http_port }}/api/health"
+  register: grafana_check
+  until: grafana_check.status == 200
+  retries: 30
+  delay: 2
+
+# End to end: Grafana -> its data source -> Prometheus answers.
+- name: Check Grafana reaches Prometheus
+  ansible.builtin.uri:
+    url: "http://{{ grafana_http_addr }}:{{ grafana_http_port }}/api/datasources/uid/prometheus/health"
+    user: admin
+    password: "{{ grafana_admin_password }}"
+    force_basic_auth: true
+  no_log: true # the request includes the password

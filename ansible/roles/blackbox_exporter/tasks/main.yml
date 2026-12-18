@@ -1,0 +1,80 @@
+# blackbox_exporter: probes URLs on request. Prometheus asks it
+# "/probe?target=https://...&module=http_2xx" and gets back whether it worked,
+# the HTTP status, how long each phase took and when the TLS certificate
+# expires: an outside view, independent of Pingboard's own checkers.
+
+- name: Create the blackbox_exporter system user
+  ansible.builtin.user:
+    name: blackbox_exporter
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+
+- name: Create the config directory
+  ansible.builtin.file:
+    path: /etc/blackbox_exporter
+    state: directory
+    owner: root
+    group: blackbox_exporter
+    mode: "0750"
+
+- name: Download blackbox_exporter {{ blackbox_exporter_version }}
+  ansible.builtin.get_url:
+    url: "https://github.com/prometheus/blackbox_exporter/releases/download/v{{ blackbox_exporter_version }}/{{ blackbox_exporter_release }}.tar.gz"
+    dest: "/opt/{{ blackbox_exporter_release }}.tar.gz"
+    checksum: "sha256:{{ blackbox_exporter_checksums[blackbox_exporter_arch] }}"
+    mode: "0644"
+
+- name: Unpack blackbox_exporter
+  ansible.builtin.unarchive:
+    src: "/opt/{{ blackbox_exporter_release }}.tar.gz"
+    dest: /opt
+    remote_src: true
+    creates: "/opt/{{ blackbox_exporter_release }}/blackbox_exporter"
+
+- name: Install the blackbox_exporter binary
+  ansible.builtin.copy:
+    src: "/opt/{{ blackbox_exporter_release }}/blackbox_exporter"
+    dest: /usr/local/bin/blackbox_exporter
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart blackbox_exporter
+
+- name: Install the config (checked by blackbox_exporter first)
+  ansible.builtin.copy:
+    src: blackbox.yml
+    dest: /etc/blackbox_exporter/blackbox.yml
+    owner: root
+    group: blackbox_exporter
+    mode: "0640"
+    validate: /usr/local/bin/blackbox_exporter --config.check --config.file=%s
+  notify: Reload blackbox_exporter
+
+- name: Install the systemd unit
+  ansible.builtin.template:
+    src: blackbox_exporter.service.j2
+    dest: /etc/systemd/system/blackbox_exporter.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart blackbox_exporter
+
+- name: Start blackbox_exporter now and at boot
+  ansible.builtin.systemd_service:
+    name: blackbox_exporter
+    state: started
+    enabled: true
+    daemon_reload: true
+
+- name: Apply pending restarts and reloads
+  ansible.builtin.meta: flush_handlers
+
+- name: Check blackbox_exporter answers
+  ansible.builtin.uri:
+    url: "http://{{ blackbox_exporter_listen_address }}/-/healthy"
+  register: blackbox_exporter_check
+  until: blackbox_exporter_check.status == 200
+  retries: 10
+  delay: 1

@@ -16,3 +16,9 @@ all:
           scheme: http
           target: 192.168.56.9:8081
           metrics_path: /api/metrics
+        # The Compose dashboard and API on this VM, plus one public HTTPS site
+        # (to see TLS certificate metrics locally too).
+        prometheus_blackbox_targets:
+          - http://192.168.56.9:8081/
+          - http://192.168.56.9:8081/api/health
+          - https://github.com/

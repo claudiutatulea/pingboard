@@ -1,0 +1,15 @@
+# Installed from Grafana's apt repository (https://apt.grafana.com), pinned.
+grafana_version: "13.4.0"
+
+# Localhost only: reached through an SSH tunnel.
+grafana_http_addr: "127.0.0.1"
+grafana_http_port: 3000
+
+# Never in the repo: read from the environment of the machine running Ansible
+#   export GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 16)
+# Grafana applies it only when it creates its database (the first start); to
+# change it later: `sudo grafana cli admin reset-admin-password ...` on the box.
+grafana_admin_password: "{{ lookup('ansible.builtin.env', 'GRAFANA_ADMIN_PASSWORD') }}"
+
+# The data source Grafana's dashboards query.
+grafana_prometheus_url: "http://127.0.0.1:9090"

@@ -21,3 +21,11 @@ prometheus_pingboard_api:
 # Other exporters on this box (host:port), scraped as job "node".
 prometheus_node_targets:
   - "127.0.0.1:9100"
+
+# URLs the blackbox_exporter probes (job "blackbox"): Pingboard seen from
+# outside. Default: the public site (AWS); the local inventory overrides it.
+prometheus_blackbox_targets:
+  - https://pingboard.sodeep.link/ # dashboard (S3 via CloudFront)
+  - https://pingboard.sodeep.link/api/health # API (CloudFront -> ALB -> pods)
+  - https://pingboard.sodeep.link/target/ # what the Lambda checkers monitor
+prometheus_blackbox_address: "127.0.0.1:9115"

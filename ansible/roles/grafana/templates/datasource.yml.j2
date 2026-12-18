@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+# Grafana creates (or updates) this data source at start.
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prometheus # fixed id: the dashboards refer to it
+    type: prometheus
+    access: proxy # Grafana's server queries Prometheus, not the browser
+    url: {{ grafana_prometheus_url }}
+    isDefault: true
+    editable: false
