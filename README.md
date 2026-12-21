@@ -2,15 +2,17 @@
 
 [![CI](https://github.com/claudiutatulea/pingboard/actions/workflows/ci.yml/badge.svg)](https://github.com/claudiutatulea/pingboard/actions/workflows/ci.yml)
 
-**Status:** phases 1–5 complete: the app runs on kind locally and on EKS
+**Status:** phases 1–6 complete: the app runs on kind locally and on EKS
 (RDS, SQS, per-pod IAM roles), the public dashboard reaches it through
 CloudFront and an ALB, workers autoscale on queue depth, the checks run every
 minute as Lambda functions in 3 AWS regions (Ireland, N. Virginia, Singapore),
-and the whole AWS environment goes up and down with one command each. Next:
-phase 6 (Ansible, Prometheus + Grafana). See [Progress](#progress).
+a monitoring box configured by Ansible runs Prometheus and Grafana (app,
+AWS services, the box itself), and the whole AWS environment goes up and down
+with one command each. Next: phase 7 (continuous delivery). See
+[Progress](#progress).
 
 **Cost:** the AWS dev environment (EKS included) is created for a working
-session and destroyed afterwards: about $0.27/hour while up (the Lambda
+session and destroyed afterwards: about $0.30/hour while up (the Lambda
 checkers stay inside the free tier), ~20 minutes to build and ~7 to tear down,
 under $1/month when torn down, with a $25/month budget alarm.
 
@@ -43,10 +45,16 @@ flowchart LR
     api --> rds[(RDS Postgres)]
     worker --> rds
     worker -->|site down| alert[Alerts<br/>SNS / SES]
+    subgraph box [Monitoring box: EC2, configured by Ansible]
+        prom[Prometheus<br/>+ exporters] --> grafana[Grafana]
+    end
+    prom -->|/api/metrics, probes| cf
+    prom -->|YACE| cw[(CloudWatch)]
 ```
 
 This is the target. Locally the same services run in Docker Compose or on a
 kind cluster, with ElasticMQ standing in for SQS: only the endpoint URL changes.
+The monitoring box is reached only through an SSH tunnel.
 
 ## Progress
 
@@ -57,7 +65,7 @@ kind cluster, with ElasticMQ standing in for SQS: only the endpoint URL changes.
 | 3 | Terraform on AWS: VPC, RDS, ECR, S3 + CloudFront, OIDC for CI | ✅ Done |
 | 4 | Kubernetes: kind locally, then EKS; Helm, autoscaling | ✅ Done |
 | 5 | Lambda checkers in 3 regions, results via SQS | ✅ Done |
-| 6 | Ansible: Prometheus + Grafana monitoring server | Planned |
+| 6 | Ansible: Prometheus + Grafana monitoring server | ✅ Done |
 | 7 | Continuous delivery: auto-deploy on merge, staging + prod | Planned |
 | 8 | Chaos testing: break it, watch the alerts | Planned |
 
@@ -162,10 +170,37 @@ workers on EKS store them and alert **per region**.
   within 44 seconds, then one RECOVERED each
 - `dev-up.sh` / `dev-down.sh` cover all 3 regions, including the leftover check
 
-### Phases 6–8: planned
-Ansible configuring a Prometheus and Grafana monitoring server; automatic
-deploys to staging and production on merge; and finally chaos testing to prove
-the alerting works.
+### Phase 6: Monitoring with Ansible, Prometheus and Grafana ✅
+A small EC2 box (ARM, Ubuntu LTS) created by Terraform and configured by
+**Ansible**, running Prometheus, Grafana and three exporters.
+- The API serves `/metrics` (Prometheus format, computed from the database):
+  every monitor's up/down, response time and latest result, per region
+- **Ansible roles** written from scratch: `common`, `node_exporter`,
+  `blackbox_exporter`, `yace`, `prometheus`, `grafana`. Binaries pinned and
+  checked against SHA-256; configs validated before they're installed
+  (`promtool`, `--config.check`, `verify-config`); handlers restart or reload
+  only what changed; every second run reports **0 changed**
+- Developed against a local VM first, then the same playbook on AWS through
+  the **aws_ec2 dynamic inventory** (the box is found by its tags)
+- **Grafana** from its signed apt repository, version pinned and held; data
+  source and 3 dashboards **provisioned as code** (Pingboard per monitor and
+  region, AWS services, the box); admin password from an environment
+  variable, never in the repo
+- **YACE** turns CloudWatch metrics into Prometheus metrics: SQS and its DLQ,
+  the Lambdas in 3 regions, the ALB, RDS
+- **Security**: no open port but SSH, and SSH only from the admin's current IP
+  (looked up at plan time, never committed); Grafana and Prometheus only
+  through an SSH tunnel; IMDSv2 required; the box's role may only read
+  CloudWatch metrics, in our 3 regions (checked in the IAM policy simulator)
+- Outage test: the target down → 3 regional ALERTs within 33 s, red on the
+  Grafana dashboard, and the ALB's own 5xx a few minutes later via CloudWatch
+- `dev-up.sh` runs the playbook and `check-dev.sh` checks the box (all
+  targets UP, Grafana healthy, ports closed); drilled twice: ~19–22 minutes
+  up, ~6½–7½ down
+
+### Phases 7–8: planned
+Automatic deploys to staging and production on merge; and finally chaos
+testing to prove the alerting works.
 
 ## Principles
 - **Destroyable by design**: every environment comes up and goes down with one
@@ -190,6 +225,7 @@ the alerting works.
 | `queue/` | ElasticMQ config (local SQS stand-in) |
 | `infra/` | Terraform stacks: `bootstrap`, `shared`, `dev`; `modules/checker-region` (one region's Lambda checker) |
 | `charts/pingboard/` | Helm chart, with `values-kind.yaml` and `values-eks.yaml` |
+| `ansible/` | The monitoring box: roles, playbook, local and AWS (dynamic) inventories |
 | `k8s/` | kind cluster definition |
 | `scripts/` | Every CI and ops step as a script: lint, test, build, scan, publish, deploy, smoke tests, checks |
 | `.github/` | CI workflow and Dependabot config |
@@ -212,9 +248,12 @@ kubectl -n pingboard port-forward svc/dashboard 8082:8080   # http://localhost:8
 ```
 
 **The AWS environment** (needs AWS credentials and Terraform; costs about
-$0.27/hour while up, both scripts ask before changing anything):
+$0.30/hour while up, both scripts ask before changing anything):
 ```bash
-bash scripts/dev-up.sh                  # Terraform apply + deploy to EKS + checks
+source .venv/bin/activate               # Ansible and the Lambda build come from it
+export GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 16)
+bash scripts/dev-up.sh                  # Terraform apply + deploy to EKS + Ansible + checks
+$(terraform -chdir=infra/dev output -raw monitoring_tunnel)   # then Grafana: http://localhost:3001
 bash scripts/dev-down.sh                # destroy + leftover check
 ```
 

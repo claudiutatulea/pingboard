@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Health check of the running dev stack (infra/dev) and the app on EKS:
-# everything we verified by hand in Phases 3 and 4, in one command. Used after
-# every deploy (scripts/dev-up.sh runs it), and in the destroy -> apply drills.
+# Health check of the running dev stack (infra/dev), the app on EKS and the
+# monitoring box: everything we verified by hand since Phase 3, in one
+# command. Used after every deploy (scripts/dev-up.sh runs it), and in the
+# destroy -> apply drills.
 #
 # Read-only, except the last check: it adds a monitor through the public API,
 # waits for its first result, and deletes it again. Costs nothing.
@@ -145,6 +146,34 @@ if [ -n "$id" ]; then
   check "/status shows it UP from all ${#regions[@]} regions" eventually 30 status_up_from_all
   check "monitor deleted" test "$(code --resolve "$domain:443:$ip" -X DELETE "$api/monitors/$id")" = 204
 fi
+
+echo "==> [check-dev] Monitoring box (Prometheus, Grafana, exporters; Phase 6)"
+# Last on purpose: by now Prometheus has scraped everything a few times.
+box_ip=$(out monitoring_public_ip)
+box=$(aws ec2 describe-instances --filters Name=tag:Role,Values=monitoring \
+  Name=instance-state-name,Values=running \
+  --query 'Reservations[0].Instances[0].[State.Name,MetadataOptions.HttpTokens]' --output text)
+check "box running, IMDSv2 required ($box)" test "$box" = "running	required"
+# On the box itself, as Ansible logs in (key from ~/.ssh, user ubuntu).
+on_box() { ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new "ubuntu@$box_ip" "$@"; }
+check "SSH to the box works (from this IP)" on_box true
+for port in 3000 9090; do
+  check "port $port NOT reachable from the internet (SSH tunnel only)" \
+    bash -c "! timeout 5 bash -c '</dev/tcp/$box_ip/$port'"
+done
+# Every scrape target UP: the box itself, the app's /metrics, the blackbox
+# probes of the site, YACE. Retried: right after the playbook, the first
+# scrapes may not have happened yet.
+all_targets_up() {
+  on_box curl -s 127.0.0.1:9090/api/v1/targets |
+    jq -e '[.data.activeTargets[].health] | length >= 7 and all(. == "up")' >/dev/null
+}
+check "Prometheus: all scrape targets UP" eventually 120 all_targets_up
+grafana_ok() { on_box curl -s 127.0.0.1:3000/api/health | jq -e '.database == "ok"' >/dev/null; }
+check "Grafana answers (and its database is ok)" grafana_ok
+# YACE found the checker in every region (one series per Lambda).
+lambda_series=$(on_box curl -s 127.0.0.1:5000/metrics | grep -c '^aws_lambda_invocations_sum{')
+check "YACE: CloudWatch metrics of $lambda_series checker Lambdas (expected 3)" test "$lambda_series" -eq 3
 
 echo
 if [ "$failures" -eq 0 ]; then

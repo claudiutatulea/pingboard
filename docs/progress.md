@@ -1350,7 +1350,7 @@ Plan:
        units from templates; handlers restart only what changed. Run twice
        against a local VM: the second run must report **0 changed**
        (idempotence).
-- [ ] 3. The box on AWS (paid session): Terraform `infra/dev/monitoring.tf`: a
+- [x] 3. The box on AWS (paid session): Terraform `infra/dev/monitoring.tf`: a
        small ARM EC2 instance (Ubuntu LTS) in a public subnet of the dev VPC,
        SSH only from your current IP (looked up at apply time, never
        committed), no other inbound port; Grafana and Prometheus reached
@@ -1359,12 +1359,12 @@ Plan:
        profile role for the box (step 4's CloudWatch reads, nothing else);
        the TerraformCaller policy gets the instance-profile permissions (you
        apply that as root).
-- [ ] 4. AWS metrics: CloudWatch → Prometheus through an exporter (YACE):
+- [x] 4. AWS metrics: CloudWatch → Prometheus through an exporter (YACE):
        SQS queue depth and age + the DLQ, the Lambdas in all 3 regions
        (invocations, errors, duration), ALB 5xx and latency, RDS CPU and
        connections. Grafana dashboards as code (JSON in the repo, provisioned
        by Ansible): app, AWS, the box itself.
-- [ ] 5. Drill: `dev-up.sh` runs the playbook after the deploy,
+- [x] 5. Drill: `dev-up.sh` runs the playbook after the deploy,
        `check-dev.sh` checks every Prometheus target is UP and Grafana
        answers; up and down twice, timed. README, review, release.
 
@@ -1644,3 +1644,80 @@ Design rules / decisions:
     real time are the app's own dashboard.
 - `dev-down.sh`: 99 destroyed in 7m13s (91 before Phase 6 + the box and
   its pieces), every count 0, EC2 instances included.
+
+### Step 5a — The box in the one-command stack (2026-12-20)
+- `dev-up.sh`:
+  - **Prerequisites first**, before anything costs money:
+    `GRAFANA_ADMIN_PASSWORD` set (12+ characters) and the venv active
+    (`ansible-playbook` from `.venv`). Tried both: each stops with the fix to
+    type. (`${VAR:-}`: with `set -u` a bare unset variable would abort.)
+  - New timed stage **monitoring** between deploy and checks: pinned
+    collections, `ssh-keygen -R <box IP>` (AWS reuses public IPs; a new box
+    on an old IP has a different host key, which ssh refuses as a possible
+    man-in-the-middle; `accept-new` only accepts *unknown* hosts), then the
+    playbook with the dynamic inventory. A failure still runs the checks and
+    prints the summary (`( a && b ) || monitoring=FAILED`: inside `|| ...`
+    `set -e` is off, hence `&&`).
+  - Summary: the monitoring time and the tunnel command; cost now ~$0.30/hour.
+- `check-dev.sh`, new last section **Monitoring box**: running with IMDSv2
+  required; SSH works; ports 3000 and 9090 NOT reachable from the internet;
+  on the box (over SSH): every Prometheus target UP (7+, retried up to 2
+  minutes), Grafana healthy, YACE has 3 checker Lambdas.
+
+### Step 5b — Drill: the whole stack with the monitoring box, up and down twice (2026-12-20)
+| Round | apply | deploy | monitoring | checks | total up | destroy |
+|---|---|---|---|---|---|---|
+| 1 | 13m15s | 3m44s | 3m12s (ok) | 2m06s (passed) | 22m17s | 6m26s (99, all 0) |
+| 2 | 11m34s | 2m18s | 3m00s (ok) | 2m01s (passed) | 18m53s | 7m22s (99, all 0) |
+
+Both rounds passed every check on the first try, the new monitoring section
+included. The playbook on a fresh box takes ~3 minutes of the ~20.
+
+## Phase 6 — Review
+- A monitoring box on EC2 (t4g.small, Ubuntu 26.04 ARM), created by
+  Terraform and configured by Ansible: Prometheus, Grafana, node_exporter,
+  blackbox_exporter, YACE. **Terraform creates, Ansible configures**; both
+  are safe to re-run, and the playbook's second run reports 0 changed.
+- What it watches: the app (the API's `/metrics`: every monitor's up/down,
+  response time and latest result per region, computed from Postgres so any
+  pod gives the same answer), the site from outside (blackbox probes, TLS
+  expiry), AWS (YACE: SQS + DLQ, Lambda in 3 regions, ALB, RDS), the box.
+  Three dashboards provisioned as code.
+- Ansible, learned on a local VM first: roles (defaults, vars, tasks,
+  handlers, templates, files), handlers that restart or only reload,
+  `validate:` before a config is installed, checksums on every download, a
+  signed apt repository with a version hold, a systemd drop-in, `no_log`
+  for secrets, inventory overrides, a role switched off per inventory, and
+  the aws_ec2 **dynamic inventory**.
+- Security: SSH only from the admin's IP (looked up at plan time, never in
+  the repo), everything else through an SSH tunnel; IMDSv2; the box's role
+  reads CloudWatch metrics only, in our 3 regions (policy simulator: 3
+  allowed, 5 denied); TerraformCaller grew one statement (instance profiles,
+  `pingboard-*` only).
+- Lessons:
+  - "No data" isn't "down": a frozen VM left a gap, not red; CloudWatch
+    doesn't publish 5xx when there are none, so a missing series broke `A + B`
+    and a stale point kept an outage on screen ~5 minutes longer.
+  - Grafana applies the admin password from the environment only at its
+    first start; afterwards it lives in its database.
+  - `-target` follows references outward only: alone it left out the SSH rule
+    and the routes.
+  - Two tunnels, one port: the AWS tunnel moved to 3001/9091.
+- Cost: the box adds ~$0.023/hour and YACE ~$0.01/hour: ~$0.30/hour per
+  session. Drill: ~19–22 minutes up (the playbook ~3 minutes), ~6½–7½ down.
+- Carried forward:
+  - Alerting rules and notifications (Prometheus/Alertmanager or Grafana
+    alerts, SNS/SES), including alerts on silence (`absent()`, age of the
+    latest result): Phase 8, with chaos testing.
+  - The AWS dashboard lags by minutes (CloudWatch's delay + YACE's interval):
+    fine for trends, not for paging.
+  - Metrics are lost with the box at every `dev-down` (by design: dashboards
+    are code, data is disposable). Long-term storage is out of scope.
+  - Grafana's admin password isn't enforced on an existing install (the role
+    could reset it when its check gets 401).
+  - Ansible runs from the VM; in Phase 7 it could run in CI (OIDC
+    credentials, the SSH key as a secret, the runner's IP in the security
+    group).
+  - Still open: Lambda schedules start before the deploy, Lambda deploys in
+    CI, private nodes, HTTPS to the ALB (Phase 7); geo-blocking test, SNS/SES
+    (Phase 8); the RDS password reloader; pinned versions updated by hand.
