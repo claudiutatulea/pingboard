@@ -1,6 +1,6 @@
 # Runtime dependencies: installed in the Docker image.
 # AWS SDK for Python (SQS client). Lambda (Phase 5) has boto3 built in.
-boto3==1.44.23
+boto3==1.45.3
 # HTTP client: pings the monitored URLs and calls the API.
 httpx2==2.18.1
 # Postgres driver (worker only; the checker never touches the database).
