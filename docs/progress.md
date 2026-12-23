@@ -1721,3 +1721,63 @@ included. The playbook on a fresh box takes ~3 minutes of the ~20.
   - Still open: Lambda schedules start before the deploy, Lambda deploys in
     CI, private nodes, HTTPS to the ALB (Phase 7); geo-blocking test, SNS/SES
     (Phase 8); the RDS password reloader; pinned versions updated by hand.
+
+## Phase 7 — Continuous delivery: staging + prod, from GitHub Actions
+
+Today CI stops at "images in ECR" and environments come up from this VM
+(`dev-up.sh`). Phase 7: GitHub Actions plans, creates, deploys and destroys,
+to **two environments, staging and prod**, separate stacks from the same
+Terraform code. Our environments are ephemeral (up for a session, then
+destroyed), so "deploy on merge" means: deploy to staging **if it's up**,
+then to prod after staging's checks pass **and a human approves**.
+
+Decisions (2026-12-23):
+- **Two separate stacks** (own VPC, EKS, RDS, queue, Lambdas, monitoring box,
+  domain), not one cluster with two namespaces: a broken staging can't touch
+  prod. Usually only one is up; both only for the promotion test.
+- **Everything moves to GitHub Actions, in steps.** The scripts stay (CI calls
+  them; they also work from the VM).
+
+Plan:
+- [ ] 1. One Terraform root, many environments (€0 + one paid session):
+       `infra/dev` → `infra/env`, the backend's bucket/key per environment
+       (`backends/<env>.hcl`, *partial backend configuration*) and the values
+       per environment (`envs/<env>.tfvars`: name, domain
+       `staging.pingboard.sodeep.link` / `pingboard.sodeep.link`, VPC range).
+       Everything named and tagged per environment; the Ansible inventory and
+       YACE also select by `Environment`. Scripts take the environment:
+       `scripts/env-up.sh staging` (`dev-up.sh` and friends renamed). The dev
+       state is empty (destroyed), so nothing to migrate. Verify: read-only
+       plans for both, then staging up and down once.
+- [ ] 2. `terraform plan` on every PR (€0): a CI job posts the plan of staging
+       to the PR. IAM: role `pingboard-ci-plan`, read-only, trusted by this
+       repo's pull requests only; state read without taking the lock. The
+       admin IP (Phase 6's SSH rule) becomes a variable, so a plan from a CI
+       runner doesn't try to change it.
+- [ ] 3. Environments up/down from GitHub (paid): **GitHub Environments**
+       `staging` and `prod` (prod: you as required reviewer); a manual
+       workflow `env-up` / `env-down` with the environment as input, running
+       Terraform, the deploy, Ansible and the checks. IAM: one apply role per
+       environment, trusted only by workflows running in that GitHub
+       Environment (OIDC `sub` = `repo:…:environment:prod`): a PR or another
+       branch can never get prod credentials. Secrets (Grafana password, SSH
+       key for Ansible) as environment secrets.
+- [ ] 4. CD on merge (paid): after `build` on main, deploy the new images
+       (and the Lambda code, built in CI) to staging if it's up, run the
+       checks, then prod after your approval. IAM: deploy roles per
+       environment that can only deploy (EKS access entry, update the
+       Lambdas), not change infrastructure. Lambda schedules created disabled
+       and enabled after the deploy (no more ~35 startup errors per region).
+- [ ] 5. HTTPS between CloudFront and the ALB (€0 code, verified in the
+       drill): an ACM certificate (free) for the ALB's own name, CloudFront
+       connects with HTTPS only.
+- [ ] 6. Drill: staging up from GitHub, merge a visible change → staging
+       deploys itself → approve → prod; both down from GitHub; timed. README,
+       review, release.
+
+Out of scope: private EKS nodes (they need a NAT gateway, ~$35/month if left
+on, or VPC endpoints); blue/green or canary releases; a permanent prod.
+
+Cost: steps 1, 2, 5 are code (CI is free for public repos); a few sessions at
+~$0.30/hour per environment, one at ~$0.60/hour with both up (the promotion
+test, ~1 hour).
