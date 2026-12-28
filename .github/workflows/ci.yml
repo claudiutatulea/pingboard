@@ -110,7 +110,7 @@ jobs:
       # scanned (build once: what's in ECR is exactly what passed the checks). ---
       - name: AWS credentials via OIDC (no stored keys)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           # A repository SECRET (Settings → Secrets and variables → Actions). The ARN
           # isn't sensitive, but it contains the account ID, and this repo's logs
